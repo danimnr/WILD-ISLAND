@@ -1,0 +1,132 @@
+# Continuidad de Wild Island
+
+## Objetivo acordado
+Aplicación personal para Windows 11 inspirada visualmente en la island de Bloom (https://github.com/little-systems/bloom). Implementación propia; no se ha auditado Bloom ni se atribuye inseguridad a su repositorio.
+
+## Decisiones del usuario
+- Solo island. No sustituir, ocultar ni modificar la barra de tareas.
+- Estética lo más cercana posible a Bloom: cápsula negra en borde superior, esquinas redondeadas, expansiones suaves.
+- Estética y bajo consumo tienen igual prioridad.
+- Primera entrega: música real y estado del equipo (hora, fecha, batería cuando exista).
+- Visible en compacto; expandir al pasar el ratón.
+- Solo monitor principal. Varios monitores fuera del alcance actual.
+- Documentar el trabajo en Markdown para que otra IA pueda continuar.
+- Corrección solicitada tras probar la primera entrega: negro puro (no gris), tamaño compacto ajustable con preferencia más ancho y bajo, y despliegue/plegado sin pops ni cortes.
+
+## Arquitectura elegida
+Tauri 2 con Rust para integración Windows y TypeScript/CSS sin framework para interfaz. No React, Electron, servicios externos, administrador, inicio automático ni captura de audio. WebView2 ya está instalado.
+
+La música usa GlobalSystemMediaTransportControlsSessionManager de Windows, con notificaciones de cambios. Las aplicaciones deben publicar su sesión multimedia; no se inventan datos si no hay sesión. Estado de batería mediante GetSystemPowerStatus. La hora se actualiza al cambiar el minuto. No habrá visualizador de frecuencias falso.
+
+## Contrato de integración
+- `get_snapshot`: `{ media: null | { title, artist, album, artwork, playing, can_play_pause, can_previous, can_next }, battery: null | { percent, charging } }`.
+- Evento `snapshot`: mismo objeto.
+- `media_action({ action })`: `toggle`, `previous` o `next`.
+- `set_surface_mode({ mode: 'compact' | 'transition' | 'expanded' }) -> boolean`: región nativa sin redimensionar el canvas; devuelve falso si pantalla completa rechaza una región no compacta.
+- `get_appearance() -> { width, height }` y `set_appearance({ appearance: { width, height } })`: dimensiones compactas persistentes en `app_config_dir/appearance.json`; ancho 280–560, alto 32–64, predeterminado 380×42.
+- `quit`: salir.
+- `get_backend_error` y evento `backend-error`: informar fallos nativos en español.
+- Ventana transparente sin marco, siempre encima, sin entrada en barra de tareas. Canvas lógico estable de 600×260; superficie compacta personalizable y expandida 420×230. La región Win32 limita dibujo/interacción al área necesaria, incluida sombra.
+- Ocultar durante pantalla completa real; no confundir con ventanas maximizadas ni escritorio.
+
+## Distribución de archivos
+- `src/`, `index.html`, `package.json`, configuración TypeScript/Vite: interfaz.
+- `src-tauri/`: integración nativa, configuración y permisos Tauri.
+- `iniciar.cmd`: lanza release; si falta el ejecutable, instala dependencias con `npm ci` cuando sea necesario y compila.
+- `.gitignore`: excluye dependencias y compilaciones.
+
+## Entorno comprobado
+Node 24.22.1, npm 11.19.1, cargo 1.98.1, rustc 1.98.1, destino x86_64-pc-windows-msvc, Visual Studio 18 Community con herramientas C++, WebView2 instalado. No hay SDK dotnet en PATH.
+
+## Estado actual
+Vista inicial actual: compacto solo hora; hover abre reloj/fecha/batería sin reproductor. Se mantienen negro puro, animación reversible, canvas estable y ajustes de tamaño. Marco Win32 retirado y repintado no cliente desactivado sin perder activación/foco. Compilado y probado con clics de sistema y capturas reales; aplicación abierta sin depuración. Tamaño del usuario conservado (280×32 observado), Restablecer vuelve a 380×42.
+
+## Límites de la verificación
+- La batería física y Spotify no se probaron por separado. La prueba multimedia utilizó un reproductor local propio en Chromium, sin servicios externos.
+- El escalado observado fue 100 %. No se probaron otros DPI, cambios de monitor principal, suspensión/reanudación ni sesiones largas.
+- Pantalla completa comprobada con ventana nativa de prueba, no con juegos exclusivos.
+- No hay garantía de impacto nulo: la muestra de CPU es breve y la memoria de WebView2 es significativa.
+
+Para inspección durante las pruebas se puede arrancar únicamente el proceso de prueba con `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9223` y conectar CDP. No habilitar depuración remota en la configuración distribuida.
+
+## Registro de trabajo
+- Interfaz implementada en `src/main.ts` y `src/style.css`, con SVG propios y tipografía local. Hover y teclado, controles según capacidades, estados vacíos, errores visibles y respeto a movimiento reducido.
+- Dependencias instaladas con `npm.cmd install`; generado `package-lock.json`. npm advirtió sobre el script postinstall de esbuild no incluido en allowScripts; la compilación posterior sí terminó correctamente.
+- `npm.cmd run build`: correcto (TypeScript y Vite). Salida observada: CSS 7,16 kB y JS 11,16 kB antes de gzip. Esto NO mide la memoria del proceso ni prueba la integración nativa.
+- Backend implementado en `src-tauri/src/{main,media,desktop,state}.rs`. GSMTC funciona en un hilo MTA dedicado; suscripciones retiradas al cambiar sesión. Carátulas raster limitadas a 2 MiB. Batería cada 30 segundos y comprobación de pantalla completa cada 750 ms.
+- Hay salida desde bandeja del sistema y menú de la island. Los errores de arranque usan un diálogo nativo y los errores de servicios se comunican a la interfaz.
+- Primera compilación nativa detectó `focused` no válido en el esquema Tauri. Corregido a `focus: false` tras consultar el esquema instalado.
+- Segunda compilación detectó que `windows 0.58` no implementa `Future` para operaciones WinRT. Corregidas las llamadas a `.get()` exclusivamente dentro del hilo MTA dedicado; el hilo UI no espera al proveedor. Eliminados los envoltorios async innecesarios de lectura y control. La espera de eventos/canal sigue usando notificaciones, sin sondeo musical.
+- Compilación release correcta con `npm.cmd run tauri build -- --no-bundle`. Binario: `src-tauri/target/release/wild-island.exe`.
+- Primera ejecución real: reloj, expansión y contracción nativa 300×68 ↔ 420×250 comprobados. Reproductor local de prueba publicando GSMTC: título, artista, carátula y capacidades recibidos; pausa/reanudación y siguiente/anterior operaron el reproductor real desde los botones de la island. Salida desde menú comprobada con código 0.
+- Incidencia reproducida en ejecución: Windows sin sesión (y sin portada al iniciar un proveedor) devolvió interfaz nula como `Error(S_OK)` en `windows 0.58`, no solo `E_POINTER`. Ajustada la interpretación de retornos nulos en `GetCurrentSession` y `Thumbnail`. Tras recompilar y reiniciar: `media: null`, `battery: null`, `get_backend_error: null`, sin errores de consola. No se suprimen HRESULT fallidos.
+- Inspección visual real del compacto y expandido realizada. Para automatización CDP, `page.evaluate` del navegador asistido puede usar un mundo aislado: para acceder a `window.__TAURI_INTERNALS__` se usó sesión CDP `Runtime.evaluate` en el contexto principal. Este detalle afecta a las herramientas de prueba, no a la aplicación.
+- Creado `README.md` con uso, compilación, requisitos y límites. No hay instalador ni firma digital.
+- Prueba nativa con ventana WinForms propia: PASS maximizada normal (island visible), PASS pantalla completa (oculta), PASS cierre de pantalla completa (restaurada). Comprobación mediante `IsWindowVisible`, no solo estado del DOM. El banco de prueba requirió vincular temporalmente la entrada de hilos para obtener primer plano; otros intentos se abortaron por restricciones de activación de Windows, sin atribuirlos a fallos de la aplicación.
+- Medición inicial de 12,01 s con inspección CDP habilitada, sin reproducción y en compacto: 7 procesos incluyendo descendientes WebView2, CPU 0,005 % del equipo, 0,0156 s de CPU acumulada, working set sumado 391,2 MiB y memoria privada sumada 192,9 MiB. Es una muestra breve; el working set puede contar páginas compartidas varias veces.
+- Repetida prueba multimedia sobre el binario corregido: controles pausa/reanudación y siguiente/anterior, título y portada; `get_backend_error` nulo. Al cerrar el reproductor: `media: null`, `battery: null`, error nulo. No se ha probado una batería física ni Spotify por separado.
+- `iniciar.cmd` cambiado para abrir release directamente (compilar solo si falta el ejecutable), evitando mantener Vite y compiladores durante uso diario. Lanzador ejecutado correctamente.
+- Medición final de release sin depuración, muestra de 12,02 s: 7 procesos propios y descendientes WebView2, 0,0781 s de CPU acumulada (0,027 % del equipo), working set sumado 353,5 MiB, memoria privada sumada 161 MiB. La CPU está normalizada por procesadores lógicos; no es el porcentaje de un solo núcleo. No interpretar working set sumado como RAM exclusiva. Se obtuvo el árbol con `Win32_Process.ParentProcessId` y se sumaron CPU/WorkingSet64/PrivateMemorySize64 de `Get-Process` al principio y al final.
+
+## Continuar el proyecto
+La memoria de WebView2 es el coste principal observado; no describir esta versión como de consumo despreciable. Antes de decidir optimizaciones, medir con reproducción real y durante sesiones largas. Cualquier cambio de arquitectura debe mantener la estética y la integración nativa que el usuario prioriza por igual. No añadir funciones, varios monitores o modificación del shell sin que el usuario lo solicite.
+
+## Corrección visual implementada
+- Fuente del color gris: `--surface: #08090b` e iluminación interna. Se sustituye por negro puro sin tinte en la superficie.
+- Problema de geometría: la primera versión cambia HWND/WebView entre dos tamaños instantáneamente y anima CSS simultáneamente; el centro y el viewport saltan aunque CSS interpole el borde.
+- Diseño elegido: canvas nativo fijo 600×260 lógicos. Región Win32 ajustada al compacto, transición (unión de ambos tamaños) o expandido, evitando bloquear las aplicaciones bajo la parte transparente en reposo. No enviar geometría a Windows en cada frame.
+- Nuevo tamaño compacto predeterminado 380×42; rango de ancho 280–560 y alto 32–64, guardado en configuración local. Expandido conserva 420×230.
+- La interfaz espera confirmación de región antes de animar, permite un repintado de WebView2 con dos requestAnimationFrame y recorta la región al terminar la transición CSS real. No hay temporizador fijo de cierre de 250 ms, bucle RAF permanente ni IPC por frame.
+- Backend actualizado: `appearance.rs` valida/guarda configuración local mediante archivo temporal y reemplazo. Mutaciones de HWND y región serializadas en hilo de escritorio; comandos asíncronos esperan confirmación sin bloquear el hilo UI. Liberación de HRGN en fallo, transferencia de propiedad a Windows en éxito.
+
+### Verificación de la corrección
+- `npm.cmd run tauri build -- --no-bundle`: correcto, TypeScript/Vite y Rust release. `src-tauri/target/release/wild-island.exe` actualizado.
+- Superficie calculada `rgb(0, 0, 0)` sin iluminación interna; inspección visual mediante WebView y captura real del escritorio, no solo vista previa web.
+- Menú Tamaño de la isla probado con teclado: ancho máximo 560 y alto mínimo 32; luego guardado 420×36 y comprobada persistencia tras reiniciar. Controles de rango, lectura numérica y miniatura proporcional disponibles.
+- Geometría Win32 observada: HWND 600×260 y posición constantes entre compacto/expandido. Regiones observadas 380×54, 420×250 y, tras personalizar/restaurar, 420×48. `WindowFromPoint`/`GetAncestor` confirmaron que los laterales y el fondo transparentes no capturan aplicaciones subyacentes.
+- Muestreo RAF temporal: centros de superficie estables en x=300 y viewport siempre 600 durante apertura, cierre y reversión. Cierre inicial: 57 frames intermedios; apertura repetida: 59. Prueba de reversión registró compacto → desplegando → plegando → desplegando, sin reinicio de la geometría.
+- Se observó una pausa de 91,8 ms durante la primera apertura antes de añadir la barrera de repintado. Con el ajuste, primera apertura de un proceso nuevo: 59 frames intermedios y máximo intervalo observado de 11,7 ms durante el movimiento. Muestra puntual en este equipo, no garantía de FPS en todo hardware o bajo carga.
+- Movimiento reducido emulado en WebView2: compacto inmediato 420×36, cero animaciones activas; expansión también probada. Restaurada la preferencia normal al terminar.
+- Pantalla completa nativa: PASS maximizado visible, PASS pantalla completa oculta, PASS restauración visible en compacto. Reversión rápida repetida después y cero animaciones activas al finalizar.
+- Sin errores de consola observados. Servidor de depuración retirado; aplicación abierta desde `iniciar.cmd`. Script temporal de inspección retirado al finalizar.
+
+### Nota de mantenimiento
+`tsconfig.json` añade `ES2024.Promise` para tipar `Promise.withResolvers`, utilizado por la barrera finita de repintado. Requiere WebView2 actualizado. No volver a redimensionar HWND en hover ni restaurar temporizadores de cierre fijos: desincronizan región y animación, especialmente al invertirla.
+
+## Artefactos al pulsar la cápsula
+- El usuario aportó captura con rectángulos azul claro visibles por los laterales del compacto tras hacer clic. Se trata como evidencia; no se repite la versión anterior para confirmar el fallo.
+- Los botones conservaban `appearance: auto` aunque tenían fondo transparente y borde cero. El tema nativo puede pintar estados de pulsación/foco fuera de la forma negra propia.
+- Corrección en `src/style.css`: `appearance: none` y `-webkit-appearance: none` para botones. Se conservan estilos propios y `:focus-visible`; los sliders mantienen su apariencia nativa. No se cambia la geometría ni la animación.
+- `npm.cmd run tauri build -- --no-bundle`: correcto. Aplicación real Windows: compacto mantenido en `:active` mediante ratón, `appearance: none`, fondo transparente y sin rectángulos azules en captura. Escape mantiene foco visible de teclado (contorno propio, no fondo nativo). Apertura por clic y menú Tamaño de la isla comprobados; todos los botones usan apariencia propia y los sliders conservan `auto`. Sin errores de consola.
+- El tamaño guardado había cambiado a 280×32 desde la sesión anterior; no se sobrescribió. Un primer paso del banco de pruebas esperaba el antiguo alto 36 y expiró; se corrigió la comprobación para respetar la configuración real. Esto no fue un fallo de plegado.
+- Versión corregida abierta desde `iniciar.cmd` después de cerrar la inspección CDP. Sin cambios en animación, geometría o configuración del usuario.
+
+## Vista inicial centrada en el reloj
+- Nuevo criterio del usuario: compacto solo con la hora; el hover no debe abrir música. Los botones de funciones, incluido música, se añadirán cuando se soliciten.
+- `src/main.ts`: retirados iconos musicales, portada, textos/controles de reproducción y sus manejadores de la interfaz. Panel inicial neutro con reloj grande; fecha/batería y acceso a ajustes conservados. Ambos relojes comparten actualización alineada al minuto y etiqueta accesible sin música.
+- `src/style.css`: eliminado estilo del reproductor y centrado el reloj compacto sin columnas laterales vacías. Animación y geometría nativa sin cambios.
+- Integración GSMTC del backend deliberadamente conservada: esta petición cambia la presentación, no elimina el trabajo de integración para el futuro acceso a música. El frontend consume únicamente batería del snapshot y no renderiza ni controla sesiones.
+- Bandeja: tooltip neutral «Wild Island». `README.md` actualizado. `npm.cmd run tauri build -- --no-bundle` correcto (TypeScript/Vite y Rust release).
+- Smoke en aplicación Windows: compacto con un único elemento de hora y centro exacto; sin imágenes ni reproductor. Hover muestra reloj grande/fecha, ambos relojes coinciden. Ajustes abren y Volver recupera la vista neutra; tamaños guardados 280×32 intactos. Escape/plegado y salida probados. Capturas de compacto y expandido observadas; sin errores de consola.
+- Inspección cerrada y versión final abierta desde `iniciar.cmd`, sin puerto de depuración.
+
+## Rectángulos persistentes: marco Win32
+- El usuario volvió a aportar captura: los rectángulos azules siguen apareciendo y también en expandido. La corrección CSS de botones no resolvió el problema nativo; las capturas internas de WebView no eran prueba suficiente.
+- Inspección de estilos, sin repetir el fallo anterior: HWND `Style=0x14C80000`, `ExtendedStyle=0x00040118`. Conserva `WS_CAPTION` y `WS_EX_WINDOWEDGE` aunque `decorations=false`. `DWMWA_NCRENDERING_ENABLED=0`: desactivar DWM no basta, ya estaba desactivado.
+- Evidencia en Tao 0.38, `window_state.rs::to_window_styles`: asigna WS_CAPTION y WS_EX_WINDOWEDGE a ventanas top-level independientemente de MARKER_DECORATIONS. Solo la geometría ajustada elimina esos bits. `WM_NCACTIVATE` termina en DefWindowProc.
+- Corrección en `desktop.rs::place`: retirar WS_CAPTION/WS_THICKFRAME y WS_EX_WINDOWEDGE/WS_EX_CLIENTEDGE; aplicar SWP_FRAMECHANGED cuando cambien los estilos, antes de recortar/mostrar. Se conservan activación, foco de teclado, topmost y menú/Alt+F4. Sin bucle por frame ni cambios de CSS.
+- Verificación realizada con clic real de sistema y captura del escritorio, no solo screenshots CDP; resultados completos al final de esta sección.
+- Primera prueba nativa de esta corrección: estilos retirados (`0x14080000` / `0x00040018`), expandido limpio, pero captura real del compacto activo aún mostraba bloques. No se dio por solucionado.
+- Añadido callback de subclasificación Win32 en el hilo UI durante `Desktop::new`: no pintar WM_NCPAINT (la ventana no tiene marco) y pasar WM_NCACTIVATE a la cadena de Tao con lParam=-1. Esto conserva su lógica de foco/activación pero impide a DefWindowProc pintar un título detrás del cliente transparente. Contrato documentado por Microsoft: https://learn.microsoft.com/en-us/windows/win32/winmsg/wm-ncactivate .
+- El callback se retira en WM_NCDESTROY. Sin capturas globales, sin sondeo y sin asignaciones por mensaje. Se habilita Win32_UI_Shell para SetWindowSubclass/DefSubclassProc.
+- Compilación final `npm.cmd run tauri build -- --no-bundle` correcta. Clics reales vía API de entrada de Windows activaron la island y abrieron el menú; GetForegroundWindow confirmó primer plano. Estilos sin título/borde antes y después (`0x14080000` / `0x00040018`).
+- Inspeccionadas capturas reales de expandido/menú y compacto activo: sin bloques azules. Escape de sistema plegó correctamente y conservó contorno accesible. Además, tres ciclos directos WM_NCACTIVATE (inactivo/activo) y RedrawWindow con repintado de marco, en cada estado, sin artefactos en las capturas posteriores.
+- Límite del banco de pruebas: la ventana WinForms auxiliar no consiguió primer plano, por lo que NO se declara verificado un cambio real de foco entre esas dos ventanas. Sí se comprobaron activación real de la island por clic, los mensajes nativos indicados y foco de teclado.
+- Cierre limpio confirmado con proceso propio y handle conservado: ExitCode=0. Una comprobación previa con Get-Process no pudo leer correctamente el código; no atribuirlo a un crash. Callback retirado al destruir la ventana.
+- Versión final abierta con `iniciar.cmd`. Script temporal de prueba retirado. No volver a cerrar este defecto basándose solo en imágenes de WebView: el pintado Win32 queda fuera de ellas.
+
+## Repositorio GitHub
+- Repositorio privado creado en la cuenta del usuario: https://github.com/danimnr/WILD-ISLAND .
+- Historial local inicializado con rama `main`. Identidad Git tomada de la configuración existente del usuario.
+- Se excluyen node_modules, dist, target, esquemas generados de Tauri, archivos .env y logs. Revisión previa de archivos publicables sin claves privadas ni tokens reconocibles.
+- Código, lockfiles, icono propio, lanzador, README y este documento forman la entrega. Para publicar cambios posteriores: crear commit y ejecutar `git push origin main`; no incluir binarios generados ni credenciales.
