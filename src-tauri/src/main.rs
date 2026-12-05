@@ -1,9 +1,21 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod appearance;
+mod blur;
 mod desktop;
 mod media;
+mod prefs;
 mod state;
+mod store;
+mod sysstats;
+mod mic;
+mod reminders;
+mod shelf;
+mod clipboard;
+mod capture;
+mod notifications;
+mod controls;
+// REGISTER-MODS (one `mod name;` per feature module)
 
 use std::sync::Arc;
 use tauri::{Manager, State, menu::{Menu, MenuItem}, tray::TrayIconBuilder};
@@ -44,6 +56,11 @@ async fn set_surface_mode(mode: desktop::SurfaceMode, services: State<'_, Servic
 }
 
 #[tauri::command]
+async fn set_blur_bounds(bounds: desktop::BlurBounds, services: State<'_, Services>) -> Result<bool, String> {
+    services.desktop.set_blur_bounds(bounds).await
+}
+
+#[tauri::command]
 fn get_appearance(services: State<'_, Services>) -> appearance::Appearance {
     services.desktop.appearance()
 }
@@ -54,12 +71,32 @@ async fn set_appearance(appearance: appearance::Appearance, services: State<'_, 
 }
 
 #[tauri::command]
+fn get_strip(services: State<'_, Services>) -> bool {
+    services.desktop.strip_active()
+}
+
+#[tauri::command]
 fn quit(app: tauri::AppHandle) { app.exit(0); }
 
 fn main() {
     let result = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![get_snapshot, get_backend_error, media_action,
-            set_surface_mode, get_appearance, set_appearance, quit])
+            set_surface_mode, set_blur_bounds, get_appearance, set_appearance, get_strip, quit,
+            prefs::get_prefs, prefs::set_pref,
+            sysstats::stats_start, sysstats::stats_stop, sysstats::stats_now,
+            mic::mic_state, mic::mic_toggle, mic::mic_hotkey_status, mic::mic_set_hotkey,
+            reminders::reminders_list, reminders::reminders_add, reminders::reminders_update, reminders::reminders_remove,
+            reminders::reminders_done, reminders::reminders_snooze, reminders::reminders_pending, reminders::reminders_beep,
+            reminders::timer_start, reminders::timer_pause, reminders::timer_reset, reminders::timer_status,
+            shelf::shelf_list, shelf::shelf_remove, shelf::shelf_clear, shelf::shelf_open, shelf::shelf_reveal, shelf::shelf_thumbnail, shelf::shelf_drag_out, shelf::shelf_get_settings, shelf::shelf_set_settings,
+            clipboard::clipboard_list, clipboard::clipboard_settings, clipboard::clipboard_image, clipboard::clipboard_copy, clipboard::clipboard_pin, clipboard::clipboard_remove, clipboard::clipboard_clear, clipboard::clipboard_set_paused, clipboard::clipboard_set_limit,
+            capture::capture_screen, capture::capture_open_folder, capture::capture_hide_island, capture::snip_start, capture::gamebar_toggle_record, capture::copy_text, capture::color_pick_start, capture::color_pick_cancel,
+            notifications::notifications_list, notifications::notifications_remove, notifications::notifications_clear, notifications::notifications_open_settings,
+            controls::controls_watch, controls::controls_volume, controls::controls_volume_set, controls::controls_mute_set,
+            controls::controls_brightness, controls::controls_brightness_set, controls::controls_radios,
+            controls::controls_radio_set, controls::controls_power, controls::controls_power_set,
+            // REGISTER-COMMANDS (one `module::command,` per line)
+        ])
         .setup(|app| {
             let window = app.get_webview_window("main")
                 .ok_or("No se pudo encontrar la ventana de Wild Island.")?;
@@ -84,6 +121,16 @@ fn main() {
                 .build(app)?;
 
             media::start(app.handle().clone(), shared.clone(), receiver)?;
+            prefs::init(app.handle(), &shared)?;
+            sysstats::init(app.handle(), &shared)?;
+            mic::init(app.handle(), &shared)?;
+            reminders::init(app.handle(), &shared)?;
+            shelf::init(app.handle(), &shared)?;
+            clipboard::init(app.handle(), &shared)?;
+            capture::init(app.handle(), &shared)?;
+            notifications::init(app.handle(), &shared)?;
+            controls::init(app.handle(), &shared)?;
+            // REGISTER-INIT (one `module::init(app.handle(), &shared)?;` per feature; runs before desktop::start)
             desktop::start(app.handle().clone(), shared, desktop, desktop_requests)?;
             Ok(())
         })

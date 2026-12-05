@@ -130,3 +130,41 @@ La memoria de WebView2 es el coste principal observado; no describir esta versi�
 - Historial local inicializado con rama `main`. Identidad Git tomada de la configuración existente del usuario.
 - Se excluyen node_modules, dist, target, esquemas generados de Tauri, archivos .env y logs. Revisión previa de archivos publicables sin claves privadas ni tokens reconocibles.
 - Código, lockfiles, icono propio, lanzador, README y este documento forman la entrega. Para publicar cambios posteriores: crear commit y ejecutar `git push origin main`; no incluir binarios generados ni credenciales.
+
+## Estado v2: pestañas, ajustes y ocultación (diciembre 2026)
+Petición del usuario: funcionalidades tipo NotchPixel (núcleo local + controles rápidos + capturas + selector de color), interfaz muy pulida, personalizable y fluida (entradas y salidas animadas en todo), arrastrar documentos a la isla, cogerlos y soltarlos en otro sitio, y opción para ocultar la isla hasta pasar el ratón por la zona. Quedan fuera por decisión del usuario: barra de tareas propia, Start, PC Deck, fondos animados, chat/stream, web drawer, clima/divisas/letras, archivos al móvil por QR.
+
+### Estilo y movimiento
+- Tipografías locales (sin red) de @fontsource-variable: Nunito (predeterminada, la usan FLIX/RAMPLIN), Inter y JetBrains Mono, más fuentes del sistema. Criterios tomados de C:/PROYECTOS/RAMPLIN/RAMPLIN_DESIGN.txt: sin pops, salidas reales, animaciones interrumpibles, nada de blur en contenido animado, movimiento reducido respetado.
+- `src/motion.ts`: único sistema de animación (animateIn/animateOut, keyedList con FLIP, swapContent, glide interrumpible, ms() escalado por la velocidad del usuario). Todo contenido que aparece/desaparece debe pasar por él. `src/ui.css`: primitivas compartidas (.wi-btn, .wi-switch, .wi-range, .wi-tile…).
+
+### Arquitectura
+- Canvas nativo fijo 600×320; expandido 420×280 (región 300 con sombra). `SurfaceMode`: compact, transition, expanded, hidden (zona caliente de 3 px), strip (340×30).
+- Frontend: `src/main.ts` (máquina de estados de la isla, región nativa, ocultación, tira), `src/shell/tabs.ts` (barra de pestañas con indicador deslizante, insignias, chips de estado), `src/shell/settings.ts` (Ajustes: Aspecto, Tamaño, Comportamiento, Funciones), `src/prefs.ts` + `prefs.rs` (preferencias de interfaz en prefs.json), `src/appearance.ts`.
+- Cada función es un módulo: `src/tabs/<id>.ts|css` (contrato en `src/tabs/types.ts`, registro en `src/tabs/index.ts`) + `src-tauri/src/<id>.rs` (init y comandos registrados con los marcadores REGISTER-* de main.rs). `store.rs`: JSON atómico en el directorio de configuración.
+- Persistencia nativa: appearance.json (ancho, alto, color, blur, fuente, auto_hide, fullscreen), prefs.json (acento, velocidad, retardos, hora, pestañas ocultas, últimas pestañas, opciones de módulos), más un JSON por módulo (clipboard, shelf, mic).
+
+### Funciones
+| Pestaña | Contenido | Notas |
+|---|---|---|
+| Inicio | reloj, fecha, batería | |
+| Música | GSMTC: carátula, progreso con seek, play/prev/next | sin letras |
+| Portapapeles | texto, enlaces, imágenes, archivos, fijar, buscar | escucha por AddClipboardFormatListener; respeta formatos de exclusión de gestores de contraseñas |
+| Estantería | soltar archivos en la isla, arrastrarlos fuera (SHDoDragDrop), miniaturas | referencias, no copias, salvo ajuste |
+| Recordatorios | recordatorios con repetición, aplazar, temporizador de enfoque | planificador sin sondeo; reanuda tras suspensión |
+| Widgets | reloj, mundial, calendario, tareas, nota, cuenta atrás, batería, rendimiento, progreso, calculadora, cronómetro | solo dentro de la isla (no anclables al escritorio) |
+| Controles | volumen, brillo (WMI/DDC), Wi-Fi, Bluetooth, modo de energía | sin Night light/Focus (no hay API pública) |
+| Herramientas | captura, recorte (ms-screenclip), grabación (Game Bar, Win+Alt+R), selector de color | |
+| Avisos | lista de notificaciones de Windows | solo mientras la pestaña está abierta |
+| (oculto) Mic | Ctrl+Alt+M silencia todos los micrófonos; chips de silenciado y temporizador de llamada | |
+| Tira | en pantalla completa (si se elige «Tira de estado»): CPU, RAM, GPU, red, hora | sin FPS (requiere ETW/inyección) |
+
+### Ocultar hasta pasar el ratón
+Ajustes > Comportamiento. La cápsula sube fuera de pantalla (región nativa = banda de 3 px, y el blur nativo se apaga mientras está oculta). Al entrar en la banda se revela y se despliega; al salir se pliega y, tras el retardo de ocultación, vuelve a esconderse. Verificado con ratón real: oculta → revela → oculta.
+
+### Limitaciones y verificación
+- Verificado en ejecución real: arranque, apariencia persistida, ocultación/revelado con ratón real, capturas de todas las pestañas, captura del portapapeles real, CPU en reposo 0,031 s/15 s (≈0,01 % del equipo), memoria de 7 procesos WebView2 ≈ 440 MiB (working set sumado) / 236 MiB privada, con CDP conectado. 60 pruebas Rust pasan.
+- NO verificado con interacción real: soltar archivos sobre la isla y arrastrarlos fuera (el banco de pruebas no puede crear arrastres OLE visibles desde esta sesión), tira de pantalla completa con un juego, brillo WMI en portátil, Win+Alt+R, selector de color nativo, atajo Ctrl+Alt+M (en esta máquina está ocupado por otra aplicación y la isla lo avisa), blur con la nueva geometría de ocultación.
+- Con la ocultación activa, soltar un archivo exige llevar el ratón al borde superior (banda de 3 px).
+- Las notificaciones de Windows no emiten eventos para exe sin identidad de paquete (NotificationChanged falla con 0x80070490): por eso Avisos consulta cada 1–5 s solo con la pestaña abierta.
+- El panel de Ajustes y las pestañas se animan con transform/opacity; la silueta de blur se actualiza mediante muestreo solo durante el movimiento.

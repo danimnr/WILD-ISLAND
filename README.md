@@ -7,12 +7,10 @@ Island personal para Windows 11, inspirada visualmente en Bloom e implementada d
 - La cápsula aparece centrada en el borde superior del monitor principal.
 - Pasa el ratón para desplegarla; retíralo para contraerla. También admite Tab y Escape.
 - Para cambiar las proporciones compactas: menú de tres puntos → **Tamaño de la isla**. Ajusta **Ancho** (280–560 px) y **Alto** (32–64 px); se guardan al soltar el control. **Restablecer** recupera 380×42. La vista en miniatura mantiene la proporción real.
-- La vista compacta muestra únicamente la hora, sin iconos ni portada.
-- Al desplegar aparece un panel neutro con hora, fecha y batería cuando existe; no abre música.
-- Para salir: menú de tres puntos → **Salir de Wild Island**, o menú del icono de la bandeja del sistema.
-- Se oculta durante pantalla completa en el monitor principal y se restaura en compacto al salir.
-
-Por ahora no hay botones de funciones ni reproductor en la interfaz. El acceso a música se decidirá más adelante; la integración multimedia nativa existente se conserva, pero no se presenta en la vista inicial.
+- La vista compacta muestra la hora (opcionalmente la fecha). Al desplegar aparece una barra de pestañas: Inicio, Música, Portapapeles, Estantería, Recordatorios, Widgets, Controles, Herramientas y Avisos.
+- Arrastra archivos a la isla (se abre sola en la Estantería) y vuélvelos a arrastrar a cualquier carpeta o aplicación.
+- Ajustes (menú de tres puntos): Aspecto (tema, color, acento, desenfoque, fuente, velocidad de animaciones), Tamaño, Comportamiento (ocultar hasta pasar el ratón, pantalla completa: ocultar o tira de estado, retardos, formato de hora) y Funciones (secciones visibles y opciones de cada una).
+- Ctrl+Alt+M silencia todos los micrófonos.
 
 Abre `iniciar.cmd` para lanzar el binario release. Si aún no existe, el lanzador instala las dependencias y lo compila; esa primera vez requiere las herramientas de desarrollo indicadas abajo.
 
@@ -54,7 +52,7 @@ npm.cmd run tauri build -- --no-bundle
 - Reloj alineado al siguiente minuto; sin bucle de renderizado continuo.
 - Sin fuentes remotas, administrador, hooks globales, ejecución de comandos desde la interfaz ni modificación del shell.
 - CSP restringida a recursos locales, IPC y portadas raster como datos; carátulas limitadas a 2 MiB.
-- Canvas nativo fijo de 600×260 lógicos. El hover anima solo la superficie y las capas CSS durante 460 ms; una región Win32 ajusta el recorte/interacción al estado compacto o expandido, sin saltos del viewport ni sondeo por frame.
+- Canvas nativo fijo de 600×320 lógicos. El hover anima solo la superficie y las capas CSS durante 460 ms; una región Win32 ajusta el recorte/interacción al estado compacto o expandido, sin saltos del viewport ni sondeo por frame.
 
 La superficie y sus hombros son negro puro `#000000`, sin iluminación gris interna; el resto es transparente. La apertura y el cierre se pueden invertir sin reiniciar la geometría. Las animaciones se desactivan con la preferencia del sistema de movimiento reducido. La memoria real incluye los procesos WebView2; el tamaño del JavaScript no es una medida de consumo.
 

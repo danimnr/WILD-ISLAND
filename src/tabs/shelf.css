@@ -1,0 +1,109 @@
+/* Estantería. Prefijo .sh- ; usa las variables de tema de la isla y los primitivos de ui.css. */
+
+.sh-root { position: relative; gap: 6px; }
+.sh-root [hidden] { display: none !important; }
+
+/* ---- encabezado */
+.sh-head { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; height: 26px; }
+.sh-spacer { flex: 1 1 auto; }
+.sh-count { height: 20px; min-width: 20px; justify-content: center; padding: 0 7px; font-variant-numeric: tabular-nums; }
+.sh-btn { height: 24px; padding: 0 9px; border: 1px solid var(--border); border-radius: 8px; background: var(--control-surface); color: var(--foreground); font-size: 10.5px; font-weight: 700; white-space: nowrap; transition: background var(--t-fast) var(--ease-out), border-color var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out), transform var(--t-fast) var(--ease-out); }
+.sh-btn:hover { background: var(--hover); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+.sh-btn:active { transform: scale(.96); }
+.sh-btn:focus-visible, .sh-root .wi-icon-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.sh-clear:hover, .sh-clear.danger-on { border-color: var(--error); color: var(--error); }
+.sh-clear.danger-on { background: color-mix(in srgb, var(--error) 14%, transparent); }
+.sh-head .wi-icon-btn { width: 24px; height: 24px; }
+
+/* ---- zona central */
+.sh-stage { position: relative; flex: 1 1 auto; min-height: 0; }
+.sh-body { position: absolute; inset: 0; display: grid; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; scrollbar-color: var(--border) transparent; overscroll-behavior: contain; scroll-behavior: smooth; }
+.sh-body::-webkit-scrollbar { width: 6px; }
+.sh-body::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+/* swapContent anima el hijo que entra/sale: ambos conviven un instante en la misma celda. */
+.sh-body > * { grid-area: 1 / 1; min-width: 0; align-self: start; }
+.sh-body > .sh-empty { align-self: stretch; }
+
+.sh-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; padding: 2px 4px 8px 2px; outline: none; }
+
+.sh-empty { padding: 0 24px; }
+.sh-empty .sh-empty-text { max-width: 270px; line-height: 1.4; font-weight: 500; }
+.sh-empty.error { color: var(--error); }
+.sh-empty.error .icon { opacity: .85; }
+
+/* ---- mosaico */
+.sh-tile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; padding: 6px 4px 5px; border: 1px solid var(--subtle-border); border-radius: 13px; background: var(--control-surface); cursor: grab; user-select: none; -webkit-user-select: none; outline: none; touch-action: none; transition: background var(--t-fast) var(--ease-out), border-color var(--t-base) var(--ease-out), opacity var(--t-base) var(--ease-out), box-shadow var(--t-fast) var(--ease-out); }
+.sh-tile:hover { background: var(--hover); }
+.sh-tile:active { cursor: grabbing; }
+.sh-tile:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+.sh-tile[aria-selected='true'] { border-color: color-mix(in srgb, var(--accent) 60%, transparent); background: color-mix(in srgb, var(--accent) 14%, var(--control-surface)); }
+.sh-tile.is-dragging { opacity: .4; }
+.sh-tile.missing { opacity: .55; cursor: default; border-style: dashed; }
+.sh-tile.missing .sh-meta { color: var(--error); }
+.sh-tile.fresh { animation: sh-fresh 900ms var(--ease-out) 1; }
+@keyframes sh-fresh {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 70%, transparent); border-color: var(--accent); }
+  100% { box-shadow: 0 0 0 8px transparent; border-color: var(--subtle-border); }
+}
+
+.sh-thumb { position: relative; display: grid; place-items: center; flex: 0 0 auto; width: 38px; height: 38px; border-radius: 9px; overflow: hidden; pointer-events: none; }
+.sh-glyph { display: grid; place-items: center; color: var(--muted); transition: opacity var(--t-base) var(--ease-out), transform var(--t-base) var(--ease-out); }
+.sh-glyph .icon { width: 26px; height: 26px; }
+.sh-tile[data-kind='folder'] .sh-glyph { color: var(--accent); }
+.sh-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0; transform: scale(.92); transition: opacity var(--t-base) var(--ease-out), transform var(--t-base) var(--ease-spring); -webkit-user-drag: none; }
+.sh-tile.has-img .sh-thumb img { opacity: 1; transform: none; }
+.sh-tile.has-img .sh-glyph { opacity: 0; transform: scale(.9); }
+
+.sh-name { max-width: 100%; font-size: 10.5px; font-weight: 700; line-height: 14px; pointer-events: none; }
+.sh-meta { max-width: 100%; color: var(--muted); font-size: 9.5px; font-weight: 600; line-height: 12px; pointer-events: none; transition: opacity var(--t-fast) var(--ease-out); }
+
+.sh-check { position: absolute; top: 4px; left: 4px; display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; background: var(--accent); color: var(--solid-surface); opacity: 0; transform: scale(.4); pointer-events: none; transition: opacity var(--t-fast) var(--ease-out), transform var(--t-base) var(--ease-spring); }
+.sh-check .icon { width: 11px; height: 11px; stroke-width: 3; }
+.sh-tile[aria-selected='true'] .sh-check { opacity: 1; transform: none; }
+
+.sh-x { position: absolute; top: 2px; right: 2px; width: 18px; height: 18px; border-radius: 7px; opacity: 0; transform: scale(.8); }
+.sh-x .icon { width: 12px; height: 12px; }
+.sh-x:hover:not(:disabled) { color: var(--error); }
+
+.sh-actions { position: absolute; left: 0; right: 0; bottom: 3px; display: flex; justify-content: center; gap: 1px; opacity: 0; transform: translateY(3px); pointer-events: none; transition: opacity var(--t-fast) var(--ease-out), transform var(--t-base) var(--ease-out); }
+.sh-actions .wi-icon-btn { width: 22px; height: 20px; border-radius: 7px; background: color-mix(in srgb, var(--solid-surface) 70%, transparent); }
+.sh-actions .wi-icon-btn:hover:not(:disabled) { background: var(--hover); }
+.sh-actions .icon { width: 13px; height: 13px; }
+
+.sh-tile:hover .sh-actions, .sh-tile:focus-within .sh-actions, .sh-tile:hover .sh-x, .sh-tile:focus-within .sh-x { opacity: 1; transform: none; pointer-events: auto; }
+.sh-tile:hover .sh-meta, .sh-tile:focus-within .sh-meta { opacity: 0; }
+.sh-tile.is-dragging .sh-actions, .sh-tile.is-dragging .sh-x { opacity: 0; pointer-events: none; }
+.sh-x { transition: opacity var(--t-fast) var(--ease-out), transform var(--t-base) var(--ease-out), background var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out); }
+
+/* ---- zona de soltar */
+.sh-drop { position: absolute; inset: 0; z-index: 4; display: grid; place-items: center; border-radius: 16px; background: color-mix(in srgb, var(--solid-surface) 90%, transparent); pointer-events: none; }
+.sh-drop::before { content: ''; position: absolute; inset: 1px; border: 2px dashed var(--accent); border-radius: 15px; animation: sh-pulse 1.7s var(--ease-in-out) infinite; }
+.sh-drop-inner { position: relative; display: grid; justify-items: center; gap: 4px; max-width: 320px; }
+.sh-drop-icon { position: relative; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); animation: sh-bob 1.7s var(--ease-in-out) infinite; }
+.sh-drop-icon .icon { width: 22px; height: 22px; }
+.sh-drop-icon.done { animation: none; }
+.sh-spin { position: absolute; inset: -2px; border: 2px solid transparent; border-top-color: var(--accent); border-radius: 50%; opacity: 0; transition: opacity var(--t-base) var(--ease-out); }
+.sh-root.is-adding .sh-spin { opacity: 1; animation: sh-rotate .8s linear infinite; }
+.sh-root.is-adding .sh-drop-icon { animation: none; }
+.sh-drop-title { font-size: 15px; font-weight: 800; letter-spacing: .1px; }
+.sh-drop-count { min-height: 14px; font-variant-numeric: tabular-nums; }
+.sh-drop-names { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; min-height: 22px; }
+.sh-drop-chip { max-width: 140px; }
+@keyframes sh-pulse { 0%, 100% { opacity: .3; } 50% { opacity: 1; } }
+@keyframes sh-bob { 0%, 100% { transform: translateY(2px); } 50% { transform: translateY(-3px); } }
+@keyframes sh-rotate { to { transform: rotate(360deg); } }
+
+/* ---- aviso breve */
+.sh-toast { position: absolute; left: 0; right: 0; bottom: 6px; z-index: 6; display: grid; justify-items: center; pointer-events: none; }
+.sh-toast-item { padding: 5px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--solid-surface); color: var(--foreground); font-size: 11px; font-weight: 700; box-shadow: 0 6px 18px #0006; }
+
+/* ---- ajustes */
+.sh-settings .sh-setting { min-height: 26px; }
+.sh-settings .sh-setting label { cursor: pointer; }
+
+@media (prefers-reduced-motion: reduce) {
+  .sh-drop::before, .sh-drop-icon, .sh-root.is-adding .sh-spin { animation: none; }
+  .sh-tile.fresh { animation: none; }
+  .sh-spin { transition: none; }
+  .sh-root.is-adding .sh-spin { opacity: 1; }
+}

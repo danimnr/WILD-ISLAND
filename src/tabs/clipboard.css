@@ -1,0 +1,77 @@
+/* Clipboard tab. Every class is prefixed .cb-; shared primitives come from ui.css. */
+.cb { --cb-hover: color-mix(in srgb, var(--foreground) 7%, var(--solid-surface)); display: flex; flex-direction: column; gap: 6px; width: 100%; height: 100%; min-height: 0; }
+
+.cb-bar { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.cb-search { position: relative; flex: 1 1 auto; min-width: 0; display: block; }
+.cb-search > .icon { position: absolute; z-index: 1; left: 9px; top: 50%; width: 14px; height: 14px; transform: translateY(-50%); color: var(--muted); pointer-events: none; transition: color var(--t-fast) var(--ease-out); }
+.cb-search:focus-within > .icon { color: var(--accent); }
+.cb-input { padding-left: 29px; padding-right: 28px; }
+.cb-input::-webkit-search-cancel-button, .cb-input::-webkit-search-decoration { -webkit-appearance: none; appearance: none; }
+.cb-clear-search { position: absolute; top: 50%; right: 2px; width: 24px; height: 24px; margin-top: -12px; opacity: 0; transform: scale(.6); pointer-events: none; transition: opacity var(--t-fast) var(--ease-out), transform var(--t-base) var(--ease-spring), background var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out); }
+.cb-clear-search .icon { width: 13px; height: 13px; }
+.cb-clear-search.shown { opacity: 1; transform: none; pointer-events: auto; }
+.cb-pause .icon { transition: transform var(--t-base) var(--ease-spring); }
+.cb-pause:active .icon { transform: scale(.8); }
+.cb-wipe { flex: 0 0 auto; min-width: 62px; padding: 0 10px; }
+.cb-wipe.confirm:not(:disabled) { border-color: var(--error); color: var(--error); background: color-mix(in srgb, var(--error) 14%, transparent); }
+.cb-wipe.confirm:not(:disabled):hover { background: color-mix(in srgb, var(--error) 22%, transparent); border-color: var(--error); }
+
+.cb-filters { flex: 0 0 auto; display: flex; }
+.cb-filters button { flex: 1 1 auto; padding: 0 6px; }
+
+.cb-body { position: relative; flex: 1 1 auto; min-height: 0; }
+.cb-list { position: absolute; inset: 0; padding-right: 2px; }
+.cb-state { position: absolute; inset: 0; display: grid; pointer-events: none; }
+.cb-state > * { grid-area: 1 / 1; }
+.cb-empty { padding: 0 20px; }
+.cb-empty .icon { color: var(--muted); }
+.cb-empty-title { color: var(--foreground); font-size: 12px; font-weight: 700; }
+.cb-empty-body { max-width: 260px; line-height: 1.35; }
+.cb-retry { pointer-events: auto; margin-top: 2px; }
+
+/* Rows */
+.cb-row { position: relative; min-height: 40px; padding: 4px 8px; cursor: pointer; outline: none; user-select: none; -webkit-user-select: none; }
+.cb-row:active { transform: scale(.992); }
+.cb-row:focus-visible { background: var(--hover); box-shadow: inset 0 0 0 2px var(--accent); }
+.cb-row[data-pinned='true'] { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.cb-row[data-pinned='true']:hover, .cb-row[data-pinned='true']:focus-visible { background: color-mix(in srgb, var(--accent) 12%, var(--hover)); }
+
+.cb-lead, .cb-thumb { position: relative; flex: 0 0 auto; display: grid; place-items: center; overflow: hidden; background: var(--control-surface); color: var(--muted); }
+.cb-lead { width: 30px; height: 30px; border-radius: 9px; transition: color var(--t-fast) var(--ease-out), background var(--t-fast) var(--ease-out); }
+.cb-lead .icon, .cb-thumb > .icon { width: 16px; height: 16px; }
+.cb-row:hover .cb-lead, .cb-row:focus-visible .cb-lead { color: var(--foreground); background: var(--hover); }
+.cb-row[data-kind='link'] .cb-lead { color: var(--accent); }
+
+.cb-thumb { width: 46px; height: 30px; border-radius: 8px; }
+.cb-thumb > .icon { transition: opacity var(--t-base) var(--ease-out); }
+.cb-thumb.loaded > .icon { opacity: 0; }
+.cb-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.cb-thumb:not(.loaded):not(.missing) { animation: cb-pulse 1.4s var(--ease-in-out) infinite; }
+.cb-thumb.missing { color: var(--error); }
+@keyframes cb-pulse { 50% { opacity: .55; } }
+
+.cb-main { flex: 1 1 auto; min-width: 0; padding-right: 22px; }
+.cb-head { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; line-height: 1.35; }
+.cb-link { color: var(--accent); }
+.cb-meta { display: flex; align-items: baseline; gap: 6px; min-width: 0; color: var(--muted); font-size: 10.5px; font-weight: 500; line-height: 1.35; }
+.cb-detail { flex: 0 1 auto; min-width: 0; }
+.cb-time { flex: 0 0 auto; margin-left: auto; opacity: .85; }
+
+/* Hover actions: overlay on the right; the pin stays visible while pinned. */
+.cb-actions { position: absolute; top: 50%; right: 3px; display: flex; align-items: center; gap: 1px; padding-left: 16px; transform: translateY(-50%); border-radius: 0 9px 9px 0; pointer-events: none; transition: background var(--t-fast) var(--ease-out); }
+.cb-actions .wi-icon-btn { width: 26px; height: 26px; opacity: 0; transform: scale(.82); pointer-events: none; transition: opacity var(--t-fast) var(--ease-out), transform var(--t-base) var(--ease-spring), background var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out); }
+.cb-row:hover .cb-actions, .cb-row:focus-visible .cb-actions, .cb-row:focus-within .cb-actions { background: linear-gradient(90deg, transparent, var(--cb-hover) 16px); }
+.cb-row:hover .cb-actions .wi-icon-btn, .cb-row:focus-visible .cb-actions .wi-icon-btn, .cb-row:focus-within .cb-actions .wi-icon-btn { opacity: 1; transform: none; pointer-events: auto; }
+.cb-row[data-pinned='true'] .cb-pin { opacity: 1; transform: none; pointer-events: auto; color: var(--accent); }
+.cb-pin[aria-pressed='true'] .icon { fill: currentColor; }
+.cb-del:hover:not(:disabled) { color: var(--error); }
+
+/* "Copiado" confirmation over the right side of the row. */
+.cb-copied { position: absolute; top: 50%; right: 6px; display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 10px 0 8px; margin-top: -12px; border-radius: 12px; background: color-mix(in srgb, var(--accent) 26%, var(--solid-surface)); border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); color: var(--foreground); font-size: 10.5px; font-weight: 700; pointer-events: none; box-shadow: 0 2px 10px #0004; }
+.cb-copied .icon { width: 13px; height: 13px; color: var(--accent); stroke-width: 2.2; }
+
+.cb-settings-note { margin: 6px 0 0; line-height: 1.4; }
+
+@media (prefers-reduced-motion: reduce) {
+  .cb-thumb:not(.loaded):not(.missing) { animation: none; }
+}

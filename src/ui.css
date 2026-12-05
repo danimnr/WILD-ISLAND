@@ -1,0 +1,71 @@
+/* Shared UI primitives for every tab. Inherit island theme variables (--foreground, --muted,
+   --accent, --border, --subtle-border, --hover, --control-surface, --solid-surface).
+   Motion tokens: --ease-out, --ease-in-out, --ease-spring, --t-fast, --t-base, --t-slow
+   (already scaled by the user's animation-speed preference via --speed). */
+
+.tab-root { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; gap: 8px; }
+
+.scroll { min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; scrollbar-color: var(--border) transparent; overscroll-behavior: contain; scroll-behavior: smooth; }
+.scroll::-webkit-scrollbar { width: 6px; }
+.scroll::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+
+.wi-title { margin: 0; color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: 1.4px; text-transform: uppercase; }
+.wi-text { font-size: 12px; font-weight: 600; line-height: 1.3; }
+.wi-muted { color: var(--muted); font-size: 11px; font-weight: 500; }
+
+.wi-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 11px; border: 1px solid var(--border); border-radius: 9px; background: var(--control-surface); color: var(--foreground); font-size: 11px; font-weight: 700; white-space: nowrap; transition: background var(--t-fast) var(--ease-out), border-color var(--t-fast) var(--ease-out), transform var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out), opacity var(--t-fast) var(--ease-out); }
+.wi-btn:hover:not(:disabled) { background: var(--hover); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+.wi-btn:active:not(:disabled) { transform: scale(.96); }
+.wi-btn:disabled { opacity: .45; }
+.wi-btn.primary { background: var(--accent); border-color: var(--accent); color: var(--solid-surface); }
+.wi-btn.primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.08); }
+.wi-btn.danger:hover:not(:disabled) { border-color: var(--error); color: var(--error); }
+.wi-btn .icon { width: 15px; height: 15px; }
+
+.wi-icon-btn { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 9px; background: transparent; color: var(--muted); transition: background var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out), transform var(--t-fast) var(--ease-out); }
+.wi-icon-btn:hover:not(:disabled) { background: var(--hover); color: var(--foreground); }
+.wi-icon-btn:active:not(:disabled) { transform: scale(.9); }
+.wi-icon-btn:disabled { opacity: .4; }
+.wi-icon-btn[aria-pressed='true'], .wi-icon-btn.on { color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.wi-icon-btn .icon { width: 17px; height: 17px; }
+
+.wi-input { width: 100%; height: 28px; padding: 0 10px; border: 1px solid var(--border); border-radius: 9px; background: var(--control-surface); color: var(--foreground); font-size: 12px; font-weight: 600; transition: border-color var(--t-fast) var(--ease-out), background var(--t-fast) var(--ease-out); user-select: text; -webkit-user-select: text; }
+.wi-input::placeholder { color: var(--muted); font-weight: 500; }
+.wi-input:hover { background: var(--hover); }
+.wi-input:focus-visible { outline: none; border-color: var(--accent); }
+
+.wi-chip { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 9px; border-radius: 11px; background: var(--hover); color: var(--foreground); font-size: 10px; font-weight: 700; white-space: nowrap; }
+.wi-segmented { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--subtle-border); border-radius: 10px; }
+.wi-segmented button { height: 22px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-size: 11px; font-weight: 700; transition: background var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out); }
+.wi-segmented button[aria-selected='true'], .wi-segmented button[aria-pressed='true'] { background: var(--hover); color: var(--foreground); }
+
+/* Row that lifts on hover (list items). */
+.wi-row { display: flex; align-items: center; gap: 9px; min-height: 34px; padding: 4px 8px; border-radius: 10px; transition: background var(--t-fast) var(--ease-out), transform var(--t-fast) var(--ease-out); }
+.wi-row:hover { background: var(--hover); }
+
+.wi-empty { display: grid; place-items: center; align-content: center; gap: 6px; height: 100%; color: var(--muted); font-size: 11px; font-weight: 600; text-align: center; }
+.wi-empty .icon { width: 26px; height: 26px; opacity: .6; }
+
+/* Sliders: shared look (volume, brightness, progress). */
+.wi-range { -webkit-appearance: none; appearance: none; width: 100%; height: 18px; margin: 0; background: transparent; cursor: pointer; --fill: 0%; }
+.wi-range::-webkit-slider-runnable-track { height: 5px; border-radius: 3px; background: linear-gradient(to right, var(--accent) var(--fill), var(--border) var(--fill)); }
+.wi-range::-webkit-slider-thumb { -webkit-appearance: none; width: 13px; height: 13px; margin-top: -4px; border-radius: 50%; background: var(--foreground); box-shadow: 0 1px 4px #0006; transition: transform var(--t-fast) var(--ease-out); }
+.wi-range:hover::-webkit-slider-thumb, .wi-range:active::-webkit-slider-thumb { transform: scale(1.25); }
+.wi-range:focus-visible { outline: none; }
+.wi-range:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Toggle switch: <button class="wi-switch" role="switch" aria-checked="true"> */
+.wi-switch { position: relative; flex: 0 0 auto; width: 34px; height: 20px; padding: 0; border: 1px solid var(--border); border-radius: 10px; background: var(--control-surface); transition: background var(--t-base) var(--ease-out), border-color var(--t-base) var(--ease-out); }
+.wi-switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); transition: transform var(--t-base) var(--ease-spring), background var(--t-base) var(--ease-out); }
+.wi-switch[aria-checked='true'] { background: color-mix(in srgb, var(--accent) 35%, transparent); border-color: var(--accent); }
+.wi-switch[aria-checked='true']::after { transform: translateX(14px); background: var(--accent); }
+
+/* Card / tile (widgets, quick controls). */
+.wi-tile { position: relative; display: flex; flex-direction: column; justify-content: space-between; min-width: 0; padding: 10px 11px; border: 1px solid var(--subtle-border); border-radius: 14px; background: var(--control-surface); transition: background var(--t-base) var(--ease-out), border-color var(--t-base) var(--ease-out), transform var(--t-base) var(--ease-out); }
+.wi-tile:hover { background: var(--hover); }
+button.wi-tile { text-align: left; }
+button.wi-tile:active { transform: scale(.97); }
+.wi-tile[aria-pressed='true'], .wi-tile.on { border-color: color-mix(in srgb, var(--accent) 55%, transparent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+
+.wi-num { font-variant-numeric: tabular-nums; }
+.wi-ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

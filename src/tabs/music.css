@@ -1,0 +1,113 @@
+/* Música tab. Everything prefixed .mu-. Motion only on transform/opacity (+ SVG path morph). */
+
+.mu-root { --mu-art: 152px; position: relative; gap: 0; }
+.mu-stage { display: grid; width: 100%; height: 100%; min-height: 0; }
+.mu-stage > * { grid-area: 1 / 1; min-width: 0; }
+
+.mu-player {
+  display: grid; grid-template-columns: var(--mu-art) minmax(0, 1fr); grid-template-rows: var(--mu-art) auto;
+  gap: 10px 16px; align-content: center; height: 100%; padding: 0 10px;
+}
+
+/* ---- artwork + glow ---- */
+.mu-art-wrap {
+  position: relative; width: var(--mu-art); height: var(--mu-art);
+  transition: transform var(--t-slow) var(--ease-spring);
+}
+.mu-art-wrap[data-playing='false'] { transform: scale(.93); }
+.mu-glow-host { position: absolute; inset: -22px; pointer-events: none; transition: opacity var(--t-slow) var(--ease-out); }
+.mu-art-wrap[data-playing='false'] .mu-glow-host { opacity: .45; }
+.mu-glow {
+  position: absolute; inset: 0; transform-origin: 50% 55%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--c) 78%, transparent) 38%, color-mix(in srgb, var(--c) 28%, transparent) 70%, transparent 100%);
+}
+.mu-art {
+  position: relative; display: grid; width: 100%; height: 100%; overflow: hidden; border-radius: 22px;
+  background: var(--control-surface); box-shadow: 0 10px 24px #0008;
+}
+.mu-art::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px #ffffff14; pointer-events: none; }
+.mu-art > * { grid-area: 1 / 1; width: 100%; height: 100%; }
+.mu-art-img { display: block; object-fit: cover; user-select: none; -webkit-user-drag: none; }
+.mu-art-fallback { display: grid; place-items: center; color: var(--muted); background: linear-gradient(145deg, var(--hover), var(--control-surface)); }
+.mu-art-fallback .mu-art-icon { width: 46px; height: 46px; opacity: .65; }
+
+/* ---- title / artist / album ---- */
+.mu-info { display: flex; flex-direction: column; justify-content: space-between; min-width: 0; padding: 6px 0 2px; }
+.mu-meta-host { display: grid; grid-template-columns: minmax(0, 1fr); }
+.mu-meta-host > * { grid-area: 1 / 1; min-width: 0; }
+.mu-meta { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.mu-title { font-size: 16px; line-height: 1.25; font-weight: 800; letter-spacing: -.1px; }
+.mu-artist { font-size: 13px; line-height: 1.3; font-weight: 700; color: color-mix(in srgb, var(--foreground) 82%, transparent); }
+.mu-album { font-size: 11px; line-height: 1.3; font-weight: 500; color: var(--muted); }
+
+.mu-marq { min-width: 0; overflow: hidden; white-space: nowrap; }
+.mu-marq-in { display: block; }
+.mu-marq-in > span { display: block; overflow: hidden; text-overflow: ellipsis; }
+.mu-marq.is-scroll { -webkit-mask-image: linear-gradient(90deg, transparent, #000 6px, #000 calc(100% - 14px), transparent); mask-image: linear-gradient(90deg, transparent, #000 6px, #000 calc(100% - 14px), transparent); }
+.mu-marq.is-scroll .mu-marq-in { display: flex; width: max-content; will-change: transform; }
+.mu-marq.is-scroll .mu-marq-in > span { flex: none; overflow: visible; text-overflow: clip; padding-right: 32px; }
+
+/* ---- transport controls ---- */
+.mu-controls { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.mu-ico { display: block; width: 20px; height: 20px; fill: currentColor; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.mu-controls .mu-skip { width: 36px; height: 36px; border-radius: 12px; color: var(--foreground); }
+.mu-controls .mu-skip:hover:not(:disabled) { color: var(--foreground); }
+.mu-controls .mu-skip:active:not(:disabled) { transform: scale(.86); }
+.mu-skip .mu-ico { width: 21px; height: 21px; }
+
+.mu-play {
+  position: relative; display: grid; place-items: center; flex: none; width: 46px; height: 46px; padding: 0;
+  border: 0; border-radius: 16px; background: var(--foreground); color: var(--solid-surface);
+  box-shadow: 0 4px 14px #0006;
+  transition: transform var(--t-base) var(--ease-spring), border-radius var(--t-base) var(--ease-spring), opacity var(--t-fast) var(--ease-out), background var(--t-fast) var(--ease-out);
+}
+.mu-play:hover:not(:disabled) { transform: scale(1.06); }
+.mu-play:active:not(:disabled) { transform: scale(.92); }
+.mu-play[data-playing='true'] { border-radius: 23px; }
+.mu-play:disabled { opacity: .4; }
+.mu-play .mu-ico { width: 24px; height: 24px; stroke-width: 2; }
+
+/* Play <-> pause: same command structure, so the browser interpolates the path. */
+.mu-morph {
+  d: path('M8 5 L12.5 8 L12.5 16 L8 19 Z M12.5 8 L18.5 12 L18.5 12 L12.5 16 Z');
+  transition: d var(--t-base) var(--ease-spring);
+}
+.mu-play[data-playing='true'] .mu-morph { d: path('M7 5 L10.5 5 L10.5 19 L7 19 Z M13.5 5 L17 5 L17 19 L13.5 19 Z'); }
+
+.mu-play:focus-visible, .mu-skip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ---- progress ---- */
+.mu-progress { display: grid; grid-column: 1 / -1; grid-template-columns: 38px minmax(0, 1fr) 38px; align-items: center; gap: 10px; height: 22px; }
+.mu-time { font-size: 11px; font-weight: 700; color: var(--muted); transition: color var(--t-fast) var(--ease-out); }
+.mu-elapsed { text-align: right; }
+.mu-elapsed.is-scrubbing { color: var(--foreground); }
+
+.mu-track { position: relative; display: flex; align-items: center; height: 22px; cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; }
+.mu-track[data-seek='false'] { cursor: default; }
+.mu-track:focus-visible { outline: none; }
+.mu-rail {
+  width: 100%; height: 4px; overflow: hidden; border-radius: 2px; background: var(--border);
+  transition: transform var(--t-base) var(--ease-spring), opacity var(--t-base) var(--ease-out);
+}
+.mu-track[data-seek='false'] .mu-rail { opacity: .7; }
+.mu-track[data-seek='true']:hover .mu-rail, .mu-track.is-scrubbing .mu-rail, .mu-track:focus-visible .mu-rail { transform: scaleY(1.6); }
+.mu-fill { width: 100%; height: 100%; border-radius: 2px; background: var(--accent); transform: scaleX(0); transform-origin: 0 50%; }
+.mu-thumb {
+  position: absolute; left: 0; top: 50%; width: 12px; height: 12px; margin: -6px 0 0 -6px;
+  transition: opacity var(--t-fast) var(--ease-out); opacity: 0; pointer-events: none;
+}
+.mu-thumb::after {
+  content: ''; display: block; width: 100%; height: 100%; border-radius: 50%;
+  background: var(--foreground); box-shadow: 0 1px 5px #0007; transform: scale(.6);
+  transition: transform var(--t-base) var(--ease-spring);
+}
+.mu-track[data-seek='true']:hover .mu-thumb::after, .mu-track:focus-visible .mu-thumb::after { transform: scale(1); }
+.mu-track.is-scrubbing .mu-thumb::after { transform: scale(1.25); }
+.mu-track[data-seek='true']:hover .mu-thumb, .mu-track.is-scrubbing .mu-thumb, .mu-track:focus-visible .mu-thumb { opacity: 1; }
+.mu-track:focus-visible .mu-thumb::after { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.mu-empty { height: 100%; }
+
+@media (prefers-reduced-motion: reduce) {
+  .mu-art-wrap, .mu-glow-host, .mu-play, .mu-rail, .mu-thumb, .mu-thumb::after, .mu-morph, .mu-time { transition: none; }
+}

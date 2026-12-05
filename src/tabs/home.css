@@ -1,0 +1,7 @@
+.home-view { display: grid; place-items: center; align-content: center; gap: 4px; width: 100%; height: 100%; }
+.home-clock { font-size: 64px; line-height: 1; font-weight: 700; letter-spacing: -2.5px; font-variant-numeric: tabular-nums; }
+.home-date { color: var(--muted); font-size: 13px; font-weight: 600; text-transform: capitalize; }
+.home-battery { display: inline-flex; align-items: center; gap: 6px; margin-top: 10px; padding: 4px 11px 4px 8px; border-radius: 14px; background: var(--hover); color: var(--muted); font-size: 11px; font-weight: 700; }
+.home-battery .icon { width: 18px; height: 18px; stroke-width: 1.6; }
+.home-battery .battery-fill { transform: scaleX(var(--battery-level, 1)); transform-origin: 6px center; transition: transform var(--t-slow) var(--ease-out); }
+.home-battery.low { color: var(--error); }

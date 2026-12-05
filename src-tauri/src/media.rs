@@ -1,4 +1,4 @@
-use std::sync::{Arc, atomic::{AtomicU8, AtomicU64, Ordering}};
+use std::{sync::{Arc, atomic::{AtomicU8, AtomicU64, Ordering}}, time::{Instant, SystemTime, UNIX_EPOCH}};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::Deserialize;
 use tauri::AppHandle;
@@ -24,9 +24,37 @@ const MAX_ARTWORK: u64 = 2 * 1024 * 1024;
 const E_POINTER: i32 = 0x80004003_u32 as i32;
 const RO_E_CLOSED: i32 = 0x80000013_u32 as i32;
 
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Action { Toggle, Previous, Next }
+/// 100 ns ticks between 1601-01-01 (WinRT DateTime epoch) and 1970-01-01.
+const UNIX_EPOCH_TICKS: i64 = 116_444_736_000_000_000;
+const TICKS_PER_MS: i64 = 10_000;
+/// Position drift tolerated before a playback-only update is worth an IPC event.
+const POSITION_TOLERANCE_MS: u64 = 1_000;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Action { Toggle, Previous, Next, Seek { position_ms: u64 } }
+
+/// Accepts `"toggle" | "previous" | "next"` and `{ "action": "seek", "position_ms": n }`.
+impl<'de> Deserialize<'de> for Action {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "lowercase")]
+        enum Simple { Toggle, Previous, Next }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "lowercase")]
+        enum SeekTag { Seek }
+        #[derive(Deserialize)]
+        struct SeekWire { #[allow(dead_code)] action: SeekTag, position_ms: u64 }
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Wire { Simple(Simple), Seek(SeekWire) }
+        Ok(match Wire::deserialize(deserializer)? {
+            Wire::Simple(Simple::Toggle) => Action::Toggle,
+            Wire::Simple(Simple::Previous) => Action::Previous,
+            Wire::Simple(Simple::Next) => Action::Next,
+            Wire::Seek(seek) => Action::Seek { position_ms: seek.position_ms },
+        })
+    }
+}
 
 pub struct Request {
     pub action: Action,
@@ -57,6 +85,7 @@ struct SessionHooks {
     session: Session,
     metadata: Option<EventRegistrationToken>,
     playback: Option<EventRegistrationToken>,
+    timeline: Option<EventRegistrationToken>,
     app: AppHandle,
     shared: Arc<SharedState>,
 }
@@ -65,7 +94,7 @@ impl SessionHooks {
     fn attach(session: Session, changes: &Arc<Changes>, app: &AppHandle, shared: &Arc<SharedState>) -> WinResult<Self> {
         let generation = changes.generation.fetch_add(1, Ordering::AcqRel) + 1;
         let mut hooks = Self {
-            session, metadata: None, playback: None, app: app.clone(), shared: shared.clone(),
+            session, metadata: None, playback: None, timeline: None, app: app.clone(), shared: shared.clone(),
         };
         let changed = changes.clone();
         hooks.metadata = Some(hooks.session.MediaPropertiesChanged(&TypedEventHandler::new(move |_, _| {
@@ -74,6 +103,11 @@ impl SessionHooks {
         }))?);
         let changed = changes.clone();
         hooks.playback = Some(hooks.session.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| {
+            changed.signal_session(generation, PLAYBACK);
+            Ok(())
+        }))?);
+        let changed = changes.clone();
+        hooks.timeline = Some(hooks.session.TimelinePropertiesChanged(&TypedEventHandler::new(move |_, _| {
             changed.signal_session(generation, PLAYBACK);
             Ok(())
         }))?);
@@ -88,6 +122,9 @@ impl Drop for SessionHooks {
         }
         if let Some(token) = self.playback.take() {
             report_removal(self.session.RemovePlaybackInfoChanged(token), &self.app, &self.shared);
+        }
+        if let Some(token) = self.timeline.take() {
+            report_removal(self.session.RemoveTimelinePropertiesChanged(token), &self.app, &self.shared);
         }
     }
 }
@@ -154,6 +191,8 @@ async fn run(app: &AppHandle, shared: &Arc<SharedState>, mut requests: mpsc::Rec
         Ok(())
     }))?);
     let mut active: Option<SessionHooks> = None;
+    // When the position in the shared snapshot was read (to tell real seeks from normal progress).
+    let mut sampled = Instant::now();
     changes.signal(SESSION);
 
     loop {
@@ -187,6 +226,7 @@ async fn run(app: &AppHandle, shared: &Arc<SharedState>, mut requests: mpsc::Rec
                         read_media(&hooks.session, app, shared).map(|media| {
                             // Discard metadata from a provider replaced while its I/O was in flight.
                             if changes.flags.load(Ordering::Acquire) & SESSION == 0 {
+                                sampled = Instant::now();
                                 shared.set_media(app, Some(media));
                             } else {
                                 changes.signal(METADATA);
@@ -199,9 +239,9 @@ async fn run(app: &AppHandle, shared: &Arc<SharedState>, mut requests: mpsc::Rec
                                     changes.signal(METADATA);
                                     return false;
                                 };
-                                let old = (media.playing, media.can_play_pause, media.can_previous, media.can_next);
-                                if old == playback { return false; }
-                                (media.playing, media.can_play_pause, media.can_previous, media.can_next) = playback;
+                                if media_matches(media, &playback, sampled.elapsed()) { return false; }
+                                playback.apply(media);
+                                sampled = Instant::now();
                                 true
                             });
                         })
@@ -222,21 +262,111 @@ async fn run(app: &AppHandle, shared: &Arc<SharedState>, mut requests: mpsc::Rec
                     Some(hooks) => perform(&hooks.session, request.action),
                     None => Err("No hay una sesión multimedia activa.".into()),
                 };
+                let ok = result.is_ok();
                 let _ = request.reply.send(result);
                 changes.signal(PLAYBACK);
+                if ok && matches!(request.action, Action::Seek { .. }) {
+                    // Some providers never raise a timeline event after a seek: re-read once.
+                    let later = changes.clone();
+                    tauri::async_runtime::spawn(async move {
+                        tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+                        later.signal(PLAYBACK);
+                    });
+                }
             }
         }
     }
     Ok(())
 }
 
-fn read_playback(session: &Session) -> WinResult<(bool, bool, bool, bool)> {
+/// Everything GSMTC reports about playback and the timeline at one instant.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Playback {
+    playing: bool,
+    can_play_pause: bool,
+    can_previous: bool,
+    can_next: bool,
+    position_ms: Option<u64>,
+    duration_ms: Option<u64>,
+    can_seek: bool,
+    rate: f64,
+}
+
+impl Playback {
+    fn apply(&self, media: &mut Media) {
+        media.playing = self.playing;
+        media.can_play_pause = self.can_play_pause;
+        media.can_previous = self.can_previous;
+        media.can_next = self.can_next;
+        media.position_ms = self.position_ms;
+        media.duration_ms = self.duration_ms;
+        media.can_seek = self.can_seek;
+        media.playback_rate = self.rate;
+    }
+}
+
+/// True when `playback` carries nothing the UI could not already derive from `media`
+/// by interpolating `elapsed` since it was sampled.
+fn media_matches(media: &Media, playback: &Playback, elapsed: std::time::Duration) -> bool {
+    if media.playing != playback.playing
+        || media.can_play_pause != playback.can_play_pause
+        || media.can_previous != playback.can_previous
+        || media.can_next != playback.can_next
+        || media.duration_ms != playback.duration_ms
+        || media.can_seek != playback.can_seek
+        || media.playback_rate != playback.rate
+    { return false; }
+    match (media.position_ms, playback.position_ms) {
+        (None, None) => true,
+        (Some(old), Some(new)) => {
+            let expected = if media.playing { old as f64 + elapsed.as_secs_f64() * 1000.0 * media.playback_rate } else { old as f64 };
+            (expected - new as f64).abs() <= POSITION_TOLERANCE_MS as f64
+        }
+        _ => false,
+    }
+}
+
+fn read_playback(session: &Session) -> WinResult<Playback> {
     let info = session.GetPlaybackInfo()?;
     let controls = info.Controls()?;
     let playing = info.PlaybackStatus()? == PlaybackStatus::Playing;
     let toggle = controls.IsPlayPauseToggleEnabled()?
         || if playing { controls.IsPauseEnabled()? } else { controls.IsPlayEnabled()? };
-    Ok((playing, toggle, controls.IsPreviousEnabled()?, controls.IsNextEnabled()?))
+    // PlaybackRate is a nullable reference; absent means normal speed.
+    let rate = info.PlaybackRate().and_then(|rate| rate.Value()).ok()
+        .filter(|rate| rate.is_finite() && *rate > 0.0)
+        .unwrap_or(1.0);
+    let timeline = session.GetTimelineProperties()?;
+    let start = timeline.StartTime()?.Duration;
+    let end = timeline.EndTime()?.Duration;
+    let length = end.saturating_sub(start);
+    let (position_ms, duration_ms) = if length > 0 {
+        let mut position = timeline.Position()?.Duration.saturating_sub(start);
+        if playing {
+            // Position is valid at LastUpdatedTime; carry it to "now".
+            let updated = timeline.LastUpdatedTime()?.UniversalTime;
+            let now = SystemTime::now().duration_since(UNIX_EPOCH)
+                .map(|elapsed| (elapsed.as_nanos() / 100) as i64 + UNIX_EPOCH_TICKS)
+                .unwrap_or(0);
+            if updated > UNIX_EPOCH_TICKS && now > updated {
+                position = position.saturating_add(((now - updated) as f64 * rate) as i64);
+            }
+        }
+        let position = position.clamp(0, length);
+        (Some((position / TICKS_PER_MS) as u64), Some((length / TICKS_PER_MS) as u64))
+    } else {
+        (None, None)
+    };
+    Ok(Playback {
+        playing,
+        can_play_pause: toggle,
+        can_previous: controls.IsPreviousEnabled()?,
+        can_next: controls.IsNextEnabled()?,
+        position_ms,
+        duration_ms,
+        can_seek: duration_ms.is_some() && controls.IsPlaybackPositionEnabled()?,
+        rate,
+    })
 }
 
 fn read_media(session: &Session, app: &AppHandle, shared: &SharedState) -> WinResult<Media> {
@@ -251,8 +381,18 @@ fn read_media(session: &Session, app: &AppHandle, shared: &SharedState) -> WinRe
             None
         }
     };
-    let (playing, can_play_pause, can_previous, can_next) = read_playback(session)?;
-    Ok(Media { title, artist, album, artwork, playing, can_play_pause, can_previous, can_next })
+    let playback = read_playback(session)?;
+    Ok(Media {
+        title, artist, album, artwork,
+        playing: playback.playing,
+        can_play_pause: playback.can_play_pause,
+        can_previous: playback.can_previous,
+        can_next: playback.can_next,
+        position_ms: playback.position_ms,
+        duration_ms: playback.duration_ms,
+        can_seek: playback.can_seek,
+        playback_rate: playback.rate,
+    })
 }
 
 fn read_artwork(properties: &Properties) -> WinResult<Option<String>> {
@@ -304,6 +444,13 @@ fn perform(session: &Session, action: Action) -> Result<(), String> {
             Action::Toggle if info.PlaybackStatus()? != PlaybackStatus::Playing && controls.IsPlayEnabled()? => session.TryPlayAsync()?,
             Action::Previous if controls.IsPreviousEnabled()? => session.TrySkipPreviousAsync()?,
             Action::Next if controls.IsNextEnabled()? => session.TrySkipNextAsync()?,
+            Action::Seek { position_ms } if controls.IsPlaybackPositionEnabled()? => {
+                let timeline = session.GetTimelineProperties()?;
+                let start = timeline.StartTime()?.Duration;
+                let end = timeline.EndTime()?.Duration;
+                let offset = i64::try_from(position_ms).unwrap_or(i64::MAX).saturating_mul(TICKS_PER_MS);
+                session.TryChangePlaybackPositionAsync(start.saturating_add(offset).min(end).max(start))?
+            }
             _ => return Ok(false),
         };
         operation.get()
@@ -312,5 +459,54 @@ fn perform(session: &Session, action: Action) -> Result<(), String> {
         Ok(true) => Ok(()),
         Ok(false) => Err("La aplicación multimedia no permite esta acción en este momento.".into()),
         Err(error) => Err(format!("No se pudo controlar la reproducción: {error}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn media(playing: bool, position_ms: Option<u64>) -> Media {
+        Media {
+            title: String::new(), artist: String::new(), album: String::new(), artwork: None,
+            playing, can_play_pause: true, can_previous: true, can_next: true,
+            position_ms, duration_ms: Some(200_000), can_seek: true, playback_rate: 1.0,
+        }
+    }
+
+    fn playback(playing: bool, position_ms: Option<u64>) -> Playback {
+        Playback {
+            playing, can_play_pause: true, can_previous: true, can_next: true,
+            position_ms, duration_ms: Some(200_000), can_seek: true, rate: 1.0,
+        }
+    }
+
+    #[test]
+    fn action_accepts_legacy_strings_and_seek_object() {
+        assert_eq!(serde_json::from_str::<Action>("\"toggle\"").unwrap(), Action::Toggle);
+        assert_eq!(serde_json::from_str::<Action>("\"previous\"").unwrap(), Action::Previous);
+        assert_eq!(serde_json::from_str::<Action>("\"next\"").unwrap(), Action::Next);
+        assert_eq!(
+            serde_json::from_str::<Action>(r#"{"action":"seek","position_ms":42500}"#).unwrap(),
+            Action::Seek { position_ms: 42_500 },
+        );
+        assert!(serde_json::from_str::<Action>(r#"{"action":"seek"}"#).is_err());
+        assert!(serde_json::from_str::<Action>("\"explode\"").is_err());
+    }
+
+    #[test]
+    fn progress_is_not_a_change_but_a_seek_is() {
+        let old = media(true, Some(10_000));
+        // Three seconds later the provider reports the natural progress: nothing to emit.
+        assert!(media_matches(&old, &playback(true, Some(13_100)), Duration::from_secs(3)));
+        // A jump forward is a real seek.
+        assert!(!media_matches(&old, &playback(true, Some(90_000)), Duration::from_secs(3)));
+        // Paused media does not advance with time.
+        let paused = media(false, Some(10_000));
+        assert!(media_matches(&paused, &playback(false, Some(10_300)), Duration::from_secs(30)));
+        assert!(!media_matches(&paused, &playback(false, Some(14_000)), Duration::from_secs(30)));
+        // Play/pause flips always emit.
+        assert!(!media_matches(&old, &playback(false, Some(13_000)), Duration::from_secs(3)));
     }
 }

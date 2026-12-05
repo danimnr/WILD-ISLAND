@@ -1,0 +1,56 @@
+/* Microphone chips (mute indicator + call timer). The shell animates the host's insert/remove;
+   everything inside (slash drawing, tint, ring, digits) is animated here. */
+
+.mu-host { display: inline-flex; flex: 0 0 auto; }
+
+.mu-chip {
+  --mu-tone: var(--error);
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  height: 24px; min-width: 24px; padding: 0 7px; border: 0; border-radius: 12px;
+  background: color-mix(in srgb, var(--mu-tone) 18%, transparent); color: var(--mu-tone);
+  font-size: 11px; font-weight: 800; letter-spacing: .2px; line-height: 1; white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--t-base) var(--ease-out), color var(--t-base) var(--ease-out),
+    transform var(--t-fast) var(--ease-out);
+}
+.mu-chip:hover { background: color-mix(in srgb, var(--mu-tone) 28%, transparent); }
+.mu-chip:active { transform: scale(.94); }
+.mu-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.mu-chip .mu-icon { width: 15px; height: 15px; flex: 0 0 auto; overflow: visible; }
+
+/* Mic with a slash that draws itself in and un-draws on unmute. */
+.mu-slash {
+  stroke-dasharray: 1; stroke-dashoffset: 1; opacity: 0;
+  transition: stroke-dashoffset var(--t-slow) var(--ease-out), opacity var(--t-fast) var(--ease-out);
+}
+.mu-chip[data-state='muted'] .mu-slash { stroke-dashoffset: 0; opacity: 1; }
+
+/* Unmuted confirmation / live call: accent instead of error. */
+.mu-chip[data-state='on'], .mu-chip[data-state='live'] { --mu-tone: var(--accent); }
+
+/* Soft pulse ring, only a few cycles when muting (idle stays free of animation). */
+.mu-chip::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  border: 1.5px solid var(--mu-tone); opacity: 0;
+}
+.mu-chip[data-state='muted']::after { animation: mu-pulse calc(var(--t-slow) * 4) var(--ease-out) 3; }
+@keyframes mu-pulse {
+  0% { opacity: .55; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1.45, 1.8); }
+}
+
+/* Call timer: tabular digits, each one morphs independently (morphText). */
+.mu-time { display: inline-flex; align-items: baseline; font-variant-numeric: tabular-nums; }
+.mu-digit { display: inline-block; min-width: .62em; text-align: center; }
+.mu-colon { display: inline-block; padding: 0 1px; opacity: .8; }
+
+/* Settings feedback line. */
+.mu-setting label { display: grid; gap: 1px; }
+.mu-message-host { min-height: 16px; margin-top: 2px; }
+.mu-message { margin: 0; font-size: 10px; line-height: 14px; }
+.mu-message.is-error { color: var(--error); }
+
+@media (prefers-reduced-motion: reduce) {
+  .mu-chip, .mu-slash { transition-duration: 0s; }
+  .mu-chip[data-state='muted']::after { animation: none; }
+}

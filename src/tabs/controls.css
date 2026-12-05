@@ -1,0 +1,91 @@
+/* Quick controls tab. Prefix: ct-. Shared primitives come from ui.css. Panel budget ~208 px:
+   2 slider tiles (44) + toggle row (40) + power tile (58) + 3 gaps (6) = 204. */
+
+.ct-root { gap: 6px; }
+.ct-root > * { flex: 0 0 auto; }
+.ct-root button:focus-visible { outline-offset: -2px; }
+
+/* Collapsible block (settings can hide a tile; it folds instead of popping). */
+.ct-fold { display: grid; grid-template-rows: 1fr; opacity: 1; transition: grid-template-rows var(--t-base) var(--ease-out), opacity var(--t-base) var(--ease-out), margin-bottom var(--t-base) var(--ease-out); }
+.ct-fold-inner { min-height: 0; overflow: hidden; }
+.ct-fold[data-folded='true'] { grid-template-rows: 0fr; opacity: 0; margin-bottom: -6px; }
+
+/* ---- Slider tiles (volume, brightness) ---- */
+.wi-tile.ct-slider { flex-direction: row; align-items: center; justify-content: flex-start; gap: 8px; min-height: 44px; padding: 5px 12px 5px 6px; }
+.ct-slider .ct-lead { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 11px; color: var(--muted); transition: color var(--t-base) var(--ease-out), background var(--t-fast) var(--ease-out), opacity var(--t-base) var(--ease-out), transform var(--t-fast) var(--ease-out); }
+.ct-lead .icon { width: 20px; height: 20px; }
+.ct-slider[data-state='ready'] .ct-lead { color: var(--foreground); }
+.ct-lead.wi-icon-btn[aria-pressed='true'] { background: transparent; color: var(--muted); }
+.ct-slider[data-state='ready'] .ct-lead.wi-icon-btn[aria-pressed='true'] { color: var(--muted); }
+.ct-lead.wi-icon-btn[aria-pressed='true']:hover:not(:disabled) { background: var(--hover); color: var(--foreground); }
+
+.ct-body { display: flex; flex: 1 1 auto; flex-direction: column; justify-content: center; gap: 1px; min-width: 0; }
+.ct-head { display: flex; align-items: baseline; gap: 7px; min-width: 0; height: 16px; }
+.ct-label { flex: none; transition: opacity var(--t-base) var(--ease-out); }
+.ct-head .ct-sub { flex: 1 1 auto; min-width: 0; font-size: 10.5px; transition: opacity var(--t-base) var(--ease-out); }
+.ct-value { flex: none; min-width: 4ch; margin-left: auto; text-align: right; font-size: 12px; font-weight: 700; transition: opacity var(--t-base) var(--ease-out); }
+.ct-slider .wi-range { height: 16px; transition: opacity var(--t-base) var(--ease-out); }
+.ct-slider .wi-range:disabled { cursor: default; }
+.ct-slider .wi-range:disabled::-webkit-slider-thumb { transform: none; }
+
+.ct-slider[data-state='loading'] .wi-range,
+.ct-slider[data-state='off'] .wi-range { opacity: .35; }
+.ct-slider[data-state='off'] .ct-label,
+.ct-slider[data-state='off'] .ct-value,
+.ct-slider[data-state='off'] .ct-lead { opacity: .55; }
+.ct-slider[data-state='off'] .ct-sub { opacity: .9; }
+.ct-slider[data-state='loading'] .ct-sub { animation: ct-pulse 1.3s ease-in-out infinite; }
+
+/* Volume glyph: waves and cross cross-fade with a soft spring. */
+.ct-wave, .ct-cross { transform-box: fill-box; transition: opacity var(--t-base) var(--ease-out), transform var(--t-base) var(--ease-spring); }
+.ct-wave { transform-origin: left center; }
+.ct-cross { transform-origin: center; opacity: 0; transform: scale(.5); }
+.ct-lead[data-level='low'] .ct-w2 { opacity: 0; transform: scale(.5); }
+.ct-lead[data-level='mute'] .ct-wave { opacity: 0; transform: scale(.5); }
+.ct-lead[data-level='mute'] .ct-cross { opacity: 1; transform: none; }
+
+/* Brightness glyph: the rays grow with the level. */
+.ct-rays { transform-box: fill-box; transform-origin: center; opacity: calc(.35 + var(--lv, .5) * .65); transform: scale(calc(.82 + var(--lv, .5) * .18)); transition: opacity var(--t-fast) var(--ease-out), transform var(--t-fast) var(--ease-out); }
+
+/* ---- Wi-Fi / Bluetooth tiles ---- */
+.ct-toggles { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.wi-tile.ct-toggle { flex-direction: row; align-items: center; justify-content: flex-start; gap: 8px; min-width: 0; min-height: 40px; padding: 5px 9px 5px 6px; color: var(--foreground); cursor: pointer; }
+.ct-badge { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 10px; background: var(--hover); color: var(--muted); transition: background var(--t-base) var(--ease-out), color var(--t-base) var(--ease-out), transform var(--t-base) var(--ease-spring), opacity var(--t-base) var(--ease-out); }
+.ct-badge .icon { width: 18px; height: 18px; }
+.ct-toggle.on .ct-badge { background: var(--accent); color: var(--solid-surface); transform: scale(1.05); }
+.ct-toggle-text { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; }
+.ct-toggle-text .ct-sub { font-size: 10px; line-height: 1.25; }
+.ct-toggle .ct-label, .ct-toggle .ct-sub, .ct-toggle .ct-switch { transition: opacity var(--t-base) var(--ease-out), background var(--t-base) var(--ease-out), border-color var(--t-base) var(--ease-out); }
+.ct-toggle[data-state='loading'], .ct-toggle[data-state='off'] { cursor: default; }
+.ct-toggle[data-state='loading'] .ct-badge, .ct-toggle[data-state='off'] .ct-badge,
+.ct-toggle[data-state='loading'] .ct-label, .ct-toggle[data-state='off'] .ct-label,
+.ct-toggle[data-state='loading'] .ct-switch, .ct-toggle[data-state='off'] .ct-switch { opacity: .5; }
+.ct-toggle[data-state='loading'] .ct-sub { animation: ct-pulse 1.3s ease-in-out infinite; }
+.ct-toggle[data-state='pending'] .ct-badge { animation: ct-pulse 0.9s ease-in-out infinite; }
+.ct-toggle[data-state='pending'] .ct-switch { opacity: .7; }
+.ct-switch { pointer-events: none; }
+
+/* ---- Power mode ---- */
+.wi-tile.ct-power { gap: 4px; justify-content: flex-start; padding: 5px 8px 6px; }
+.ct-power-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; height: 13px; padding: 0 3px; }
+.ct-power-head .ct-sub { min-width: 0; font-size: 10.5px; text-align: right; transition: opacity var(--t-base) var(--ease-out); }
+.ct-power[data-state='loading'] .ct-sub { animation: ct-pulse 1.3s ease-in-out infinite; }
+.ct-seg { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); padding: 2px; border: 1px solid var(--subtle-border); border-radius: 11px; background: color-mix(in srgb, var(--foreground) 5%, transparent); transition: opacity var(--t-base) var(--ease-out); }
+.ct-seg[aria-disabled='true'] { opacity: .5; }
+.ct-pill { position: absolute; top: 2px; bottom: 2px; left: 2px; width: calc((100% - 4px) / 3); border-radius: 9px; background: var(--hover); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); opacity: 0; transform: translateX(calc(var(--idx, 0) * 100%)); transition: transform var(--t-slow) var(--ease-spring), opacity var(--t-base) var(--ease-out); pointer-events: none; }
+.ct-seg[data-selected='true'] .ct-pill { opacity: 1; }
+.ct-seg-btn { position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; gap: 5px; height: 24px; min-width: 0; padding: 0 6px; border: 0; border-radius: 9px; background: transparent; color: var(--muted); font-size: 11px; font-weight: 700; white-space: nowrap; transition: color var(--t-fast) var(--ease-out), transform var(--t-fast) var(--ease-out); }
+.ct-seg-btn .icon { width: 14px; height: 14px; }
+.ct-seg-btn:hover { color: var(--foreground); }
+.ct-seg-btn:active { transform: scale(.96); }
+.ct-seg-btn[aria-checked='true'] { color: var(--foreground); }
+.ct-seg[aria-disabled='true'] .ct-seg-btn { cursor: default; }
+
+@keyframes ct-pulse { 50% { opacity: .45; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .ct-slider[data-state='loading'] .ct-sub,
+  .ct-toggle[data-state='loading'] .ct-sub,
+  .ct-toggle[data-state='pending'] .ct-badge,
+  .ct-power[data-state='loading'] .ct-sub { animation: none; }
+}

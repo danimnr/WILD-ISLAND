@@ -18,6 +18,13 @@ pub struct Media {
     pub can_play_pause: bool,
     pub can_previous: bool,
     pub can_next: bool,
+    /// Position at the moment the snapshot was read (already extrapolated if playing); None when unknown.
+    pub position_ms: Option<u64>,
+    /// Track length; None for live streams / unknown.
+    pub duration_ms: Option<u64>,
+    pub can_seek: bool,
+    /// Playback speed (1.0 = normal), used by the UI to interpolate the position.
+    pub playback_rate: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]

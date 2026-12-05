@@ -1,0 +1,343 @@
+/* Widgets tab. Every class is prefixed .wg-. Colors come from the island theme variables;
+   motion uses the shared tokens (--t-fast/base/slow, --ease-*), already speed-scaled. */
+
+.wg { --wg-h: 98px; position: relative; gap: 0; }
+.wg .icon { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.wg .icon .filled, .wg .icon.filled { fill: currentColor; stroke: none; }
+.wg-main { display: flex; flex-direction: column; flex: 1; gap: 8px; min-height: 0; transition: opacity var(--t-base) var(--ease-out), transform var(--t-base) var(--ease-out); }
+.wg-main[inert] { opacity: .35; transform: scale(.985); }
+
+@keyframes wg-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@keyframes wg-shake { 20% { transform: translateX(-3px); } 45% { transform: translateX(3px); } 70% { transform: translateX(-2px); } 100% { transform: none; } }
+@keyframes wg-highlight { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 70%, transparent); border-color: var(--accent); } 100% { box-shadow: 0 0 0 9px transparent; } }
+@keyframes wg-hit { 40% { transform: scale(.88); } 100% { transform: none; } }
+.wg-shake { animation: wg-shake .32s var(--ease-out); }
+
+/* ------------------------------------------------------------------ header */
+.wg-head { display: flex; align-items: center; justify-content: space-between; flex: 0 0 auto; height: 26px; padding: 0 2px; }
+.wg-head-actions { display: flex; gap: 6px; }
+.wg-head .wi-btn { height: 26px; padding: 0 11px 0 8px; gap: 5px; }
+.wg-edit-icons { display: inline-grid; place-items: center; width: 15px; height: 15px; }
+.wg-edit-icons .icon { grid-area: 1 / 1; transition: opacity var(--t-base) var(--ease-out), transform var(--t-base) var(--ease-spring); }
+.wg-edit-icons .is-on { opacity: 0; transform: scale(.4) rotate(-70deg); }
+.wg-edit-toggle[aria-pressed='true'] .is-on { opacity: 1; transform: none; }
+.wg-edit-toggle[aria-pressed='true'] .is-off { opacity: 0; transform: scale(.4) rotate(70deg); }
+.wg-edit-toggle[aria-pressed='true'] { background: color-mix(in srgb, var(--accent) 18%, transparent); border-color: color-mix(in srgb, var(--accent) 60%, transparent); color: var(--accent); }
+.wg-edit-label { display: inline-block; min-width: 31px; text-align: left; }
+
+/* ------------------------------------------------------------------ grid */
+.wg-body { position: relative; flex: 1; min-height: 0; }
+.wg-scroll { height: 100%; padding: 1px 1px 16px; scrollbar-gutter: stable; -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent); }
+.wg-grid { position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: row dense; grid-auto-rows: var(--wg-h); gap: 8px; }
+.wg-tile { position: relative; min-width: 0; min-height: 0; }
+.wg-tile[data-size='2'] { grid-column: span 2; }
+
+.wg-card { position: absolute; inset: 0; overflow: hidden; border: 1px solid var(--subtle-border); border-radius: 16px; background: var(--control-surface); transition: background var(--t-base) var(--ease-out), border-color var(--t-base) var(--ease-out), box-shadow var(--t-base) var(--ease-out); }
+.wg-card:hover { background: var(--hover); border-color: var(--border); }
+.wg-card:has(textarea:focus, input:focus) { border-color: color-mix(in srgb, var(--accent) 45%, var(--subtle-border)); }
+.wg-highlight { animation: wg-highlight .9s var(--ease-out); }
+.wg-card.is-dragging { z-index: 6; cursor: grabbing; border-color: var(--accent); background: var(--solid-surface); box-shadow: 0 16px 34px #000a, 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent); transition: box-shadow var(--t-base) var(--ease-out), border-color var(--t-base) var(--ease-out); will-change: transform; }
+.wg[data-editing='true'] .wg-card { border-color: color-mix(in srgb, var(--accent) 34%, var(--subtle-border)); }
+.wg[data-editing='true'] .wg-tile { cursor: grab; touch-action: none; }
+.wg-grid[data-dragging='true'] .wg-tile { cursor: grabbing; }
+
+.wg-content { position: absolute; inset: 0; display: flex; padding: 9px 10px; transition: opacity var(--t-base) var(--ease-out), transform var(--t-base) var(--ease-out); }
+.wg-content > * { flex: 1; min-width: 0; min-height: 0; }
+.wg-content[inert] { opacity: .2; transform: scale(.95); }
+.wg-broken { align-self: center; text-align: center; }
+
+/* Edit overlay: always in the DOM, faded in/out so entering and leaving edit mode never pops. */
+.wg-edit { position: absolute; inset: 0; display: grid; grid-template-columns: auto 1fr auto auto; grid-template-rows: auto 1fr; align-items: start; gap: 5px; padding: 7px; opacity: 0; visibility: hidden; transform: scale(1.04); transition: opacity var(--t-base) var(--ease-out), transform var(--t-base) var(--ease-out), visibility 0s linear var(--t-base); }
+.wg[data-editing='true'] .wg-edit { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
+.wg-edit-name { grid-column: 1 / -1; grid-row: 2; align-self: center; justify-self: center; padding: 3px 11px; border-radius: 10px; background: color-mix(in srgb, var(--solid-surface) 72%, transparent); font-size: 13px; font-weight: 800; pointer-events: none; }
+.wg-ctl { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 1px solid var(--border); border-radius: 50%; background: var(--solid-surface); color: var(--foreground); transition: background var(--t-fast) var(--ease-out), border-color var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out), transform var(--t-fast) var(--ease-out); }
+.wg-ctl .icon { width: 13px; height: 13px; }
+.wg-ctl:hover { background: var(--hover); border-color: var(--accent); color: var(--accent); }
+.wg-ctl:active { transform: scale(.88); }
+.wg-grip { grid-column: 1; cursor: grab; touch-action: none; }
+.wg-resize { grid-column: 3; }
+.wg-remove { grid-column: 4; }
+.wg-remove:hover { border-color: var(--error); color: var(--error); }
+
+.wg-empty-host { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
+.wg-empty-host > * { pointer-events: auto; }
+.wg-empty { height: auto; gap: 8px; }
+.wg-empty .wi-btn .icon { width: 15px; height: 15px; opacity: 1; }
+
+/* ------------------------------------------------------------------ sheet (picker, cities, timer setup) */
+.wg-sheet { position: absolute; inset: 0; z-index: 10; display: flex; flex-direction: column; gap: 8px; padding: 9px 12px 12px; border: 1px solid var(--border); border-radius: 16px; background: color-mix(in srgb, var(--solid-surface) 95%, transparent); box-shadow: 0 10px 30px #000a; }
+.wg-sheet[hidden] { display: none; }
+.wg-sheet-head { display: flex; align-items: center; justify-content: space-between; flex: 0 0 auto; height: 24px; }
+.wg-sheet-head .wi-icon-btn { width: 24px; height: 24px; margin-right: -4px; }
+.wg-sheet-body { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.wg-sheet-body > * { flex: 1; min-height: 0; }
+
+.wg-picker { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; align-content: start; padding-right: 3px; }
+.wg-pick { position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 9px 6px 7px; border: 1px solid var(--subtle-border); border-radius: 12px; background: var(--control-surface); color: var(--foreground); text-align: left; transition: background var(--t-fast) var(--ease-out), border-color var(--t-fast) var(--ease-out), transform var(--t-fast) var(--ease-out); }
+.wg-pick:hover { background: var(--hover); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); transform: translateY(-1px); }
+.wg-pick:active { transform: scale(.97); }
+.wg-pick-icon { display: grid; place-items: center; flex: 0 0 auto; width: 28px; height: 28px; border-radius: 9px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
+.wg-pick-icon .icon { width: 16px; height: 16px; }
+.wg-pick-text { display: grid; min-width: 0; }
+.wg-pick-name { overflow: hidden; font-size: 12px; font-weight: 800; text-overflow: ellipsis; white-space: nowrap; }
+.wg-pick-desc { overflow: hidden; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.wg-pick-count { position: absolute; top: 5px; right: 6px; height: 16px; padding: 0 6px; font-size: 9.5px; }
+
+.wg-cities { display: flex; flex-direction: column; gap: 6px; }
+.wg-cities-bar { display: flex; align-items: center; justify-content: space-between; flex: 0 0 auto; }
+.wg-cities-info { margin: 0; font-size: 11px; font-weight: 600; color: var(--muted); }
+.wg-cities-done { height: 24px; }
+.wg-cities-list { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; align-content: start; padding-right: 3px; }
+.wg-city-pick { display: flex; align-items: center; gap: 6px; min-width: 0; height: 28px; padding: 0 8px 0 10px; border: 1px solid var(--subtle-border); border-radius: 10px; background: var(--control-surface); color: var(--foreground); font-size: 11.5px; font-weight: 700; text-align: left; transition: background var(--t-fast) var(--ease-out), border-color var(--t-fast) var(--ease-out), opacity var(--t-base) var(--ease-out), transform var(--t-fast) var(--ease-out); }
+.wg-city-pick:hover { background: var(--hover); }
+.wg-city-pick:active { transform: scale(.97); }
+.wg-city-pick-name { flex: 1; min-width: 0; }
+.wg-city-pick[aria-checked='true'] { border-color: color-mix(in srgb, var(--accent) 60%, transparent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.wg-city-pick.is-locked { opacity: .38; }
+.wg-check { display: grid; place-items: center; flex: 0 0 auto; width: 16px; height: 16px; border: 1.5px solid var(--border); border-radius: 50%; color: var(--solid-surface); transition: background var(--t-base) var(--ease-out), border-color var(--t-base) var(--ease-out); }
+.wg-check .icon { width: 11px; height: 11px; stroke-width: 3; transform: scale(0); transition: transform var(--t-base) var(--ease-spring); }
+[aria-checked='true'] > .wg-check { background: var(--accent); border-color: var(--accent); }
+[aria-checked='true'] > .wg-check .icon { transform: scale(1); }
+
+.wg-cfg { display: flex; flex-direction: column; gap: 8px; }
+.wg-cfg-modes { align-self: flex-start; }
+.wg-cfg-panels { display: grid; }
+.wg-cfg-panels > * { grid-area: 1 / 1; }
+.wg-cfg-panel { display: flex; flex-direction: column; gap: 7px; }
+.wg-cfg-panel p { margin: 0; }
+.wg-cfg-presets { display: flex; flex-wrap: wrap; gap: 4px; }
+button.wi-chip { border: 0; cursor: pointer; transition: background var(--t-fast) var(--ease-out), transform var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out); }
+button.wi-chip:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent); }
+button.wi-chip:active { transform: scale(.94); }
+.wg-cfg-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: auto; }
+.wg-cfg-error { flex: 1; min-width: 0; margin: 0; font-size: 10.5px; font-weight: 600; color: var(--error); }
+@keyframes wg-blink { 0% { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 20%, transparent); } 100% { border-color: var(--border); } }
+.wg-cfg-minutes.wg-flash { animation: wg-blink .5s var(--ease-out); }
+
+/* ------------------------------------------------------------------ Reloj */
+.wg-clock { display: grid; grid-template-columns: 1fr 1fr; align-items: center; justify-items: center; width: 100%; height: 100%; padding: 0; border: 0; border-radius: 12px; background: transparent; color: inherit; text-align: center; transition: transform var(--t-fast) var(--ease-out); }
+.wg-clock:active { transform: scale(.97); }
+.wg-face { grid-area: 1 / 1 / 2 / 3; width: 78px; height: 78px; transition: opacity var(--t-base) var(--ease-out), transform var(--t-base) var(--ease-spring); }
+.wg-digital { grid-area: 1 / 1 / 2 / 3; display: grid; gap: 3px; justify-items: center; min-width: 0; max-width: 100%; transition: opacity var(--t-base) var(--ease-out), transform var(--t-base) var(--ease-out); }
+.wg-clock[data-style='analog'] .wg-digital { opacity: 0; transform: scale(.9); }
+.wg-clock[data-style='digital'] .wg-face { opacity: 0; transform: scale(.8); }
+.wg-tile[data-size='2'] .wg-clock[data-style='analog'] .wg-face { grid-area: 1 / 1; }
+.wg-tile[data-size='2'] .wg-clock[data-style='analog'] .wg-digital { grid-area: 1 / 2; opacity: 1; transform: none; }
+.wg-time { display: flex; align-items: baseline; justify-content: center; gap: 1px; font-size: 31px; font-weight: 800; letter-spacing: -.5px; line-height: 1; }
+.wg-secs { font-size: .48em; font-weight: 700; color: var(--muted); }
+.wg-period { margin-left: 3px; font-size: 11px; font-weight: 700; color: var(--muted); letter-spacing: 0; }
+.wg-period:empty { display: none; }
+.wg-date { max-width: 100%; font-size: 10.5px; font-weight: 600; color: var(--muted); }
+.wg-tile[data-size='2'] .wg-time { font-size: 27px; }
+.wg-tile[data-size='2'] .wg-clock[data-style='digital'] .wg-time { font-size: 44px; }
+.wg-tile[data-size='2'] .wg-clock[data-style='digital'] .wg-date { font-size: 12px; }
+.wg-face-ring { fill: color-mix(in srgb, var(--foreground) 5%, transparent); stroke: var(--border); stroke-width: 1.5; }
+.wg-tick { stroke: var(--muted); stroke-width: 1.4; stroke-linecap: round; opacity: .7; }
+.wg-tick.major { stroke: var(--foreground); stroke-width: 2.4; opacity: 1; }
+.wg-hand { transform-origin: 50px 50px; transition: transform var(--t-base) var(--ease-spring); }
+.wg-hand line { stroke: var(--foreground); stroke-linecap: round; }
+.wg-hand.hour line { stroke-width: 4.2; }
+.wg-hand.min line { stroke-width: 3; }
+.wg-hand.sec line { stroke: var(--accent); stroke-width: 1.6; }
+.wg-face-pin { fill: var(--accent); }
+
+/* ------------------------------------------------------------------ Reloj mundial */
+.wg-world { position: relative; display: flex; flex-direction: column; }
+.wg-world-cfg { position: absolute; z-index: 2; top: -4px; right: -5px; width: 24px; height: 24px; background: var(--solid-surface); opacity: 0; transform: scale(.8); }
+.wg-tile[data-size='2'] .wg-world-cfg { opacity: .6; transform: none; background: transparent; }
+.wg-world:hover .wg-world-cfg, .wg-world-cfg:focus-visible { opacity: 1; transform: none; }
+.wg-world-list { display: flex; flex-direction: column; justify-content: center; height: 100%; }
+.wg-city { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 7px; height: 25px; padding: 0 2px; border-radius: 8px; transition: background var(--t-fast) var(--ease-out); }
+.wg-city:hover { background: var(--hover); }
+.wg-city-icon { display: grid; place-items: center; color: var(--muted); }
+.wg-city-icon[data-day='sun'] { color: var(--accent); }
+.wg-city-icon .icon { width: 14px; height: 14px; }
+.wg-city-name { font-size: 11.5px; font-weight: 700; }
+.wg-city-time { font-size: 13px; font-weight: 800; }
+.wg-city-sub { display: none; font-size: 10px; font-weight: 600; color: var(--muted); }
+.wg-swap { animation: wg-in var(--t-base) var(--ease-out); }
+.wg-tile[data-size='2'] .wg-world-list { flex-direction: row; gap: 8px; align-items: stretch; }
+.wg-tile[data-size='2'] .wg-city { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 1px; height: auto; min-width: 0; padding: 0 4px; text-align: center; }
+.wg-tile[data-size='2'] .wg-city-name { max-width: 100%; font-size: 11px; color: var(--muted); }
+.wg-tile[data-size='2'] .wg-city-time { font-size: 21px; letter-spacing: -.4px; }
+.wg-tile[data-size='2'] .wg-city-sub { display: block; max-width: 100%; }
+.wg-tile[data-size='2'] .wg-city-icon { order: -1; }
+.wg-world-empty { display: none; margin: 0; text-align: center; }
+.wg-world[data-empty='true'] .wg-world-empty { display: grid; place-items: center; height: 100%; animation: wg-in var(--t-base) var(--ease-out); }
+
+/* ------------------------------------------------------------------ Calendario */
+.wg-cal { display: grid; grid-template-columns: 100px minmax(0, 1fr); gap: 10px; height: 100%; }
+.wg-cal-side { display: flex; flex-direction: column; justify-content: space-between; min-width: 0; }
+.wg-cal-title { display: grid; gap: 1px; }
+.wg-cal-month { display: block; overflow: hidden; font-size: 17px; font-weight: 800; line-height: 1.1; text-overflow: ellipsis; white-space: nowrap; }
+.wg-cal-year { font-size: 12px; font-weight: 600; }
+.wg-cal-nav { display: flex; align-items: center; gap: 1px; margin-left: -6px; }
+.wg-cal-nav .wi-icon-btn { width: 24px; height: 24px; }
+.wg-cal-today { margin-left: 3px; height: 20px; padding: 0 8px; opacity: 0; visibility: hidden; transform: scale(.8); transition: opacity var(--t-base) var(--ease-out), transform var(--t-base) var(--ease-spring), visibility 0s linear var(--t-base), background var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out); }
+.wg-cal[data-away='true'] .wg-cal-today { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
+.wg-cal-main { display: grid; grid-template-rows: 12px minmax(0, 1fr); min-width: 0; }
+.wg-cal-weekdays { display: grid; grid-template-columns: repeat(7, 1fr); text-align: center; font-size: 9px; font-weight: 800; color: var(--muted); }
+.wg-cal-stage { position: relative; }
+.wg-cal-grid { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(7, 1fr); grid-template-rows: repeat(6, 1fr); }
+.wg-day { display: grid; place-items: center; margin: .5px; border-radius: 6px; font-size: 10px; font-weight: 700; transition: background var(--t-fast) var(--ease-out), transform var(--t-fast) var(--ease-out); }
+.wg-day:hover { background: var(--hover); transform: scale(1.12); }
+.wg-day.out { color: var(--muted); opacity: .42; }
+.wg-day.today { background: var(--accent); color: var(--solid-surface); font-weight: 800; }
+
+/* ------------------------------------------------------------------ Progreso */
+.wg-prog { display: flex; flex-direction: column; justify-content: space-evenly; gap: 4px; }
+.wg-prog-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: 'l d v' 't t t'; align-items: baseline; column-gap: 7px; row-gap: 3px; }
+.wg-prog-label { grid-area: l; font-size: 11px; font-weight: 800; }
+.wg-prog-detail { grid-area: d; display: none; font-size: 10px; }
+.wg-prog-value { grid-area: v; font-size: 11px; font-weight: 800; }
+.wg-prog-track { grid-area: t; display: block; height: 5px; overflow: hidden; border-radius: 3px; background: var(--border); }
+.wg-prog-fill { display: block; width: 100%; height: 100%; border-radius: 3px; background: var(--accent); transform: scaleX(0); transform-origin: left center; transition: transform .9s var(--ease-out); }
+.wg-prog-row:hover .wg-prog-fill { filter: none; background: color-mix(in srgb, var(--accent) 80%, var(--foreground)); }
+.wg-tile[data-size='1'] .wg-prog-row[data-id='week'], .wg-tile[data-size='1'] .wg-prog-row[data-id='month'] { display: none; }
+.wg-tile[data-size='2'] .wg-prog { display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: 1fr; align-content: center; gap: 8px 16px; }
+.wg-tile[data-size='2'] .wg-prog-detail { display: block; }
+
+/* ------------------------------------------------------------------ Tareas */
+.wg-todo { display: flex; flex-direction: column; gap: 6px; }
+.wg-todo-add { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.wg-todo-add .wi-input { flex: 1; min-width: 0; height: 26px; padding: 0 9px; font-size: 11.5px; }
+.wg-todo-add .wi-icon-btn { width: 26px; height: 26px; }
+.wg-todo-count { height: 20px; padding: 0 7px; transition: opacity var(--t-base) var(--ease-out), transform var(--t-base) var(--ease-out); }
+.wg-todo-count[data-empty='true'] { opacity: 0; transform: scale(.8); }
+.wg-todo-body { position: relative; flex: 1; min-height: 0; }
+.wg-todo-list { height: 100%; margin: 0; padding: 0; list-style: none; }
+.wg-todo-empty-host { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
+.wg-todo-empty { margin: 0; font-size: 11px; }
+.wg-task { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 2px 4px; border-radius: 9px; transition: background var(--t-fast) var(--ease-out); }
+.wg-task:hover { background: var(--hover); }
+.wg-task-check { display: grid; place-items: center; flex: 0 0 auto; width: 17px; height: 17px; padding: 0; border: 1.5px solid var(--muted); border-radius: 6px; background: transparent; color: var(--solid-surface); transition: background var(--t-base) var(--ease-out), border-color var(--t-base) var(--ease-out), transform var(--t-fast) var(--ease-out); }
+.wg-task-check:hover { border-color: var(--accent); }
+.wg-task-check:active { transform: scale(.82); }
+.wg-task-check .icon { width: 12px; height: 12px; stroke-width: 2.8; }
+.wg-task-check path { stroke-dasharray: 24; stroke-dashoffset: 24; transition: stroke-dashoffset var(--t-base) var(--ease-out) .06s; }
+.wg-task[data-done='true'] .wg-task-check { background: var(--accent); border-color: var(--accent); }
+.wg-task[data-done='true'] .wg-task-check path { stroke-dashoffset: 0; }
+.wg-task-text { flex: 0 1 auto; min-width: 0; font-size: 12px; font-weight: 600; background: linear-gradient(currentColor, currentColor) no-repeat 0 58% / 0 1.5px; transition: background-size var(--t-base) var(--ease-out), color var(--t-base) var(--ease-out); }
+.wg-task[data-done='true'] .wg-task-text { background-size: 100% 1.5px; color: var(--muted); }
+.wg-task-del { width: 22px; height: 22px; margin-left: auto; opacity: 0; transform: scale(.8); }
+.wg-task:hover .wg-task-del, .wg-task:focus-within .wg-task-del { opacity: 1; transform: none; }
+.wg-task-del .icon { width: 13px; height: 13px; }
+
+/* ------------------------------------------------------------------ Nota rápida */
+.wg-note { position: relative; display: flex; }
+.wg-note-area { flex: 1; width: 100%; min-width: 0; padding: 0 2px 0 0; border: 0; resize: none; background: transparent; color: inherit; font: inherit; font-size: 12px; font-weight: 600; line-height: 1.4; scrollbar-width: thin; scrollbar-color: var(--border) transparent; user-select: text; -webkit-user-select: text; }
+.wg-note-area::placeholder { color: var(--muted); font-weight: 500; }
+.wg-note-area:focus-visible { outline: none; }
+.wg-note-status { position: absolute; right: 2px; bottom: -3px; padding: 1px 6px; border-radius: 8px; background: var(--solid-surface); font-size: 9.5px; font-weight: 700; opacity: 0; pointer-events: none; }
+@keyframes wg-saved { 0% { opacity: 0; transform: translateY(3px); } 14% { opacity: 1; transform: none; } 72% { opacity: 1; } 100% { opacity: 0; } }
+.wg-note-status.wg-flash { animation: wg-saved 1.5s var(--ease-out); }
+
+/* ------------------------------------------------------------------ Temporizador */
+.wg-timer { position: relative; display: flex; align-items: center; gap: 12px; }
+.wg-ring-wrap { position: relative; display: grid; place-items: center; flex: 0 0 auto; width: 58px; height: 58px; }
+.wg-ring { position: absolute; inset: 0; width: 100%; height: 100%; transition: transform var(--t-base) var(--ease-spring); }
+.wg-ring-bg { fill: none; stroke: var(--border); stroke-width: 4; }
+.wg-ring-fg { fill: none; stroke: var(--accent); stroke-width: 4; stroke-linecap: round; transition: stroke-dashoffset var(--t-slow) var(--ease-out), stroke var(--t-base) var(--ease-out); }
+.wg-timer[data-state='running'] .wg-ring-fg { transition: stroke-dashoffset 1s linear; }
+.wg-ring-icon { position: relative; display: grid; place-items: center; color: var(--muted); }
+.wg-ring-icon .icon { grid-area: 1 / 1; width: 18px; height: 18px; transition: opacity var(--t-base) var(--ease-out), transform var(--t-base) var(--ease-spring), color var(--t-base) var(--ease-out); }
+.wg-ring-icon .on-done { opacity: 0; transform: scale(.4) rotate(-25deg); }
+.wg-timer[data-state='running'] .wg-ring-icon .on-idle { color: var(--accent); }
+.wg-timer[data-state='done'] .wg-ring-icon .on-idle { opacity: 0; transform: scale(.4); }
+.wg-timer[data-state='done'] .wg-ring-icon .on-done { opacity: 1; transform: none; color: var(--accent); }
+@keyframes wg-ring-done { 0%, 100% { transform: scale(1); } 30% { transform: scale(1.14); } 55% { transform: scale(.97); } 75% { transform: scale(1.05); } }
+.wg-timer.wg-ring-done .wg-ring { animation: wg-ring-done .9s var(--ease-out); }
+.wg-timer-info { display: grid; flex: 1; gap: 1px; min-width: 0; }
+.wg-timer-time { font-size: 24px; font-weight: 800; letter-spacing: -.5px; line-height: 1.1; transition: color var(--t-base) var(--ease-out); }
+.wg-timer-time[data-long='true'] { font-size: 17px; }
+.wg-timer[data-state='done'] .wg-timer-time { color: var(--accent); }
+.wg-timer-label { font-size: 10.5px; }
+.wg-timer-actions { display: flex; gap: 1px; margin: 3px 0 0 -6px; }
+.wg-timer-actions .wi-icon-btn, .wg-watch-actions .wi-icon-btn { width: 26px; height: 26px; }
+.wg-timer-go .icon, .wg-watch-go .icon { grid-area: 1 / 1; transition: opacity var(--t-base) var(--ease-out), transform var(--t-base) var(--ease-spring); }
+.wg-timer-go .is-pause, .wg-watch-go .is-pause { opacity: 0; transform: scale(.4) rotate(-60deg); }
+.wg-timer[data-go='pause'] .wg-timer-go .is-play, .wg-watch[data-running='true'] .wg-watch-go .is-play { opacity: 0; transform: scale(.4) rotate(60deg); }
+.wg-timer[data-go='pause'] .wg-timer-go .is-pause, .wg-watch[data-running='true'] .wg-watch-go .is-pause { opacity: 1; transform: none; }
+.wg-timer-go { transition: opacity var(--t-base) var(--ease-out), transform var(--t-fast) var(--ease-out), background var(--t-fast) var(--ease-out), width var(--t-base) var(--ease-out), margin var(--t-base) var(--ease-out); }
+.wg-timer[data-go='none'] .wg-timer-go { width: 0; margin-right: -1px; opacity: 0; overflow: hidden; }
+.wg-tile[data-size='2'] .wg-ring-wrap { width: 72px; height: 72px; }
+.wg-tile[data-size='2'] .wg-timer-time { font-size: 32px; }
+.wg-tile[data-size='2'] .wg-timer-time[data-long='true'] { font-size: 26px; }
+.wg-tile[data-size='2'] .wg-timer { gap: 18px; justify-content: center; }
+.wg-tile[data-size='2'] .wg-timer-info { flex: 0 1 auto; }
+
+/* ------------------------------------------------------------------ Cronómetro */
+.wg-watch { display: flex; gap: 12px; }
+.wg-watch-main { display: flex; flex: 1; flex-direction: column; justify-content: center; gap: 3px; min-width: 0; }
+.wg-watch-readout { font-size: 27px; font-weight: 800; letter-spacing: -.5px; line-height: 1.1; white-space: nowrap; }
+.wg-watch-time { transition: color var(--t-base) var(--ease-out); }
+.wg-watch[data-running='true'] .wg-watch-time { color: var(--accent); }
+.wg-watch-tenth { margin-left: 1px; font-size: .55em; font-weight: 700; color: var(--muted); }
+.wg-watch-lapinfo { min-height: 14px; font-size: 10.5px; font-weight: 600; }
+.wg-watch-actions { display: flex; gap: 1px; margin-left: -6px; }
+.wg-laps { display: none; margin: 0; padding: 0; list-style: none; }
+.wg-tile[data-size='2'] .wg-laps { display: block; flex: 0 0 160px; }
+.wg-tile[data-size='2'] .wg-watch-lapinfo { display: none; }
+.wg-tile[data-size='2'] .wg-watch-main { flex: 0 0 150px; }
+.wg-lap { display: grid; grid-template-columns: 26px 1fr auto; gap: 6px; padding: 3px 5px; border-radius: 7px; font-size: 11px; font-weight: 700; transition: background var(--t-fast) var(--ease-out); }
+.wg-lap:hover { background: var(--hover); }
+.wg-lap-total { font-weight: 600; }
+
+/* ------------------------------------------------------------------ Calculadora */
+.wg-calc { display: grid; grid-template-columns: 124px minmax(0, 1fr); gap: 8px; border-radius: 12px; }
+.wg-calc:focus-visible { outline-offset: -2px; }
+.wg-calc-screen { display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-end; min-width: 0; padding-bottom: 1px; text-align: right; }
+.wg-calc-expr { max-width: 100%; min-height: 14px; font-size: 10.5px; }
+.wg-calc-out { display: block; max-width: 100%; overflow: hidden; font-size: 26px; font-weight: 800; letter-spacing: -.5px; line-height: 1.15; white-space: nowrap; transition: font-size var(--t-fast) var(--ease-out); }
+.wg-calc-out[data-len='l'] { font-size: 18px; }
+.wg-calc-out[data-len='xl'] { font-size: 14px; }
+.wg-calc-pad { display: grid; grid-template-columns: repeat(5, 1fr); grid-template-rows: repeat(4, 1fr); gap: 3px; }
+.wg-key { padding: 0; border: 0; border-radius: 8px; background: var(--hover); color: var(--foreground); font-size: 12px; font-weight: 800; transition: background var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out), transform var(--t-fast) var(--ease-out); }
+.wg-key:hover { background: color-mix(in srgb, var(--foreground) 20%, transparent); }
+.wg-key:active { transform: scale(.9); }
+.wg-key.is-hit { animation: wg-hit .2s var(--ease-out); }
+.wg-key.op { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+.wg-key.op:hover { background: color-mix(in srgb, var(--accent) 30%, transparent); }
+.wg-key.fn { color: var(--muted); }
+.wg-key.eq { grid-row: span 2; background: var(--accent); color: var(--solid-surface); }
+.wg-key.eq:hover { background: color-mix(in srgb, var(--accent) 82%, var(--foreground)); }
+
+/* ------------------------------------------------------------------ Batería */
+.wg-battery { position: relative; }
+.wg-bat-main { display: grid; grid-template-columns: auto 1fr; grid-template-areas: 'g p' 's s'; align-content: center; align-items: center; gap: 6px 10px; height: 100%; transition: opacity var(--t-base) var(--ease-out), transform var(--t-base) var(--ease-out); }
+.wg-bat-gauge { position: relative; grid-area: g; width: 58px; height: 27px; }
+.wg-bat-gauge svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.wg-bat-body, .wg-bat-cap { fill: none; stroke: var(--muted); stroke-width: 3; stroke-linecap: round; }
+.wg-bat-fill { fill: var(--accent); transform-origin: 5.5px 15px; transition: transform var(--t-slow) var(--ease-out), fill var(--t-base) var(--ease-out); }
+.wg-battery[data-low='true'] .wg-bat-fill { fill: var(--error); }
+.wg-bat-bolt { position: absolute; top: 50%; left: 50%; display: grid; color: var(--solid-surface); opacity: 0; transform: translate(-50%, -50%) scale(.3); transition: opacity var(--t-base) var(--ease-out), transform var(--t-base) var(--ease-spring); }
+.wg-bat-bolt .icon { width: 15px; height: 15px; }
+.wg-battery[data-charging='true'] .wg-bat-bolt { opacity: 1; transform: translate(-50%, -50%); }
+.wg-bat-percent { grid-area: p; font-size: 24px; font-weight: 800; letter-spacing: -.5px; line-height: 1; }
+.wg-bat-state { grid-area: s; }
+.wg-bat-none { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 6px; margin: 0; text-align: center; opacity: 0; transform: scale(.96); pointer-events: none; transition: opacity var(--t-base) var(--ease-out), transform var(--t-base) var(--ease-out); }
+.wg-bat-none .icon { width: 22px; height: 22px; opacity: .6; }
+.wg-battery[data-none='true'] .wg-bat-none { opacity: 1; transform: none; }
+.wg-battery[data-none='true'] .wg-bat-main { opacity: 0; transform: scale(.96); }
+
+/* ------------------------------------------------------------------ Rendimiento PC */
+.wg-perf { position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 6px 14px; }
+.wg-tile[data-size='1'] .wg-perf { grid-template-columns: minmax(0, 1fr); }
+.wg-tile[data-size='1'] .wg-metric[data-m='gpu'], .wg-tile[data-size='1'] .wg-metric[data-m='net'] { display: none; }
+.wg-metric { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 2px; min-width: 0; min-height: 0; transition: opacity var(--t-base) var(--ease-out); }
+.wg-metric-head { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+.wg-metric-label { font-size: 9.5px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase; color: var(--muted); }
+.wg-metric-value { overflow: hidden; font-size: 12px; font-weight: 800; text-overflow: ellipsis; white-space: nowrap; transition: opacity var(--t-base) var(--ease-out); }
+.wg-perf[data-state='loading'] .wg-metric-value { opacity: .45; }
+.wg-spark { display: block; width: 100%; height: 100%; min-height: 0; overflow: visible; transition: opacity var(--t-base) var(--ease-out); }
+.wg-spark .line { fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; transition: d .9s linear; }
+.wg-spark .area { fill: color-mix(in srgb, var(--accent) 16%, transparent); stroke: none; transition: d .9s linear; }
+.wg-metric[data-na='true'] .wg-spark { opacity: .2; }
+.wg-perf-msg { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 6px; margin: 0; font-size: 11px; font-weight: 600; text-align: center; color: var(--muted); opacity: 0; pointer-events: none; transition: opacity var(--t-base) var(--ease-out); }
+.wg-perf-msg .icon { width: 22px; height: 22px; color: var(--error); }
+.wg-perf[data-state='error'] .wg-metric { opacity: 0; }
+.wg-perf[data-state='error'] .wg-perf-msg { opacity: 1; }
+
+@media (prefers-reduced-motion: reduce) {
+  .wg *, .wg *::before, .wg *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; transition-delay: 0s !important; }
+}

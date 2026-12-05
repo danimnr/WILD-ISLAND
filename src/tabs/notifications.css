@@ -1,0 +1,61 @@
+.np-root { position: relative; display: flex; flex-direction: column; width: 100%; height: 100%; gap: 6px; }
+
+.np-head { display: flex; align-items: center; justify-content: space-between; flex: 0 0 auto; height: 26px; }
+.np-count { color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .2px; font-variant-numeric: tabular-nums; }
+.np-clear { height: 24px; padding: 0 9px; }
+
+.np-body { position: relative; flex: 1 1 auto; min-height: 0; }
+.np-body > * { position: absolute; inset: 0; }
+.np-hint { flex: 0 0 auto; margin: 0; height: 12px; font-size: 10px; line-height: 12px; text-align: center; opacity: .8; }
+
+/* states */
+.np-state p { margin: 0; max-width: 300px; font-size: 12px; font-weight: 600; line-height: 1.4; color: var(--foreground); }
+.np-state .wi-btn { margin-top: 2px; }
+.np-spin { width: 22px; height: 22px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: np-rot .8s linear infinite; }
+@keyframes np-rot { to { transform: rotate(360deg); } }
+
+/* list */
+.np-list { padding: 0 2px 0 0; }
+.np-row { padding: 2px 0; }
+.np-list[data-group='true'] .np-item .np-avatar { display: none; }
+.np-list[data-group='true'] .np-item { padding-left: 12px; }
+
+.np-group { padding-top: 6px; }
+.np-group:first-child { padding-top: 0; }
+.np-ghead { display: flex; align-items: center; gap: 7px; height: 24px; padding: 0 2px; }
+.np-gname { flex: 1 1 auto; min-width: 0; font-size: 11px; font-weight: 800; letter-spacing: .2px; }
+.np-gcount { height: 18px; padding: 0 7px; font-size: 10px; }
+.np-gclear { width: 22px; height: 22px; opacity: 0; transform: scale(.85); }
+.np-gclear .icon { width: 14px; height: 14px; }
+.np-group:hover .np-gclear, .np-gclear:focus-visible { opacity: 1; transform: none; }
+
+.np-card { position: relative; display: flex; align-items: flex-start; gap: 9px; padding: 7px 9px; border: 1px solid var(--subtle-border); border-radius: 11px; background: var(--control-surface); touch-action: pan-y; user-select: none; -webkit-user-select: none; cursor: grab; transition: background var(--t-fast) var(--ease-out), border-color var(--t-fast) var(--ease-out); }
+.np-card:hover { background: var(--hover); }
+.np-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.np-card.dragging { cursor: grabbing; transition: none; background: var(--hover); }
+.np-card.fresh::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: var(--accent); opacity: 0; pointer-events: none; animation: np-fresh 1.4s var(--ease-out); }
+@keyframes np-fresh { 0% { opacity: .3; } 100% { opacity: 0; } }
+
+.np-avatar { flex: 0 0 auto; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; background: hsl(var(--h) 45% 42% / .4); color: hsl(var(--h) 85% 82%); font-size: 12px; font-weight: 800; }
+.np-avatar.sm { width: 18px; height: 18px; border-radius: 6px; font-size: 10px; }
+
+.np-text { flex: 1 1 auto; min-width: 0; display: grid; gap: 1px; }
+.np-top { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.np-title { flex: 1 1 auto; min-width: 0; font-size: 12px; font-weight: 700; line-height: 1.3; }
+.np-time { flex: 0 0 auto; font-size: 10px; font-variant-numeric: tabular-nums; transition: opacity var(--t-fast) var(--ease-out); }
+.np-bodytext { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--muted); font-size: 11px; font-weight: 500; line-height: 1.3; white-space: pre-line; overflow-wrap: anywhere; }
+.np-app { font-size: 10px; opacity: .75; }
+.np-list[data-group='true'] .np-app { display: none; }
+
+.np-x { position: absolute; top: 4px; right: 5px; width: 22px; height: 22px; opacity: 0; transform: scale(.8); }
+.np-x .icon { width: 14px; height: 14px; }
+.np-card:hover .np-x, .np-card:focus-within .np-x { opacity: 1; transform: none; }
+.np-card:hover .np-time, .np-card:focus-within .np-time { opacity: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  .np-spin { animation: none; }
+  .np-card.fresh::after { animation: none; }
+  .np-x, .np-gclear { transform: none; }
+}
+
+.np-x, .np-gclear { transition: opacity var(--t-fast) var(--ease-out), transform var(--t-fast) var(--ease-spring), background var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out); }

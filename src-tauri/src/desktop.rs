@@ -1,9 +1,9 @@
-use std::{mem::size_of, path::PathBuf, sync::{mpsc, Arc, Mutex}, time::{Duration, Instant}};
+use std::{mem::size_of, path::PathBuf, sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc, Mutex}, time::{Duration, Instant}};
 use serde::Deserialize;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::oneshot;
 use windows::{
-    core::{Error as WinError, Result as WinResult},
+    core::{Error as WinError, Result as WinResult, HRESULT},
     Win32::{
         Foundation::{GetLastError, SetLastError, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM, ERROR_SUCCESS},
         Graphics::{
@@ -26,15 +26,51 @@ use windows::{
         },
     },
 };
-use crate::{appearance::Appearance, state::{Battery, SharedState}};
+use crate::{appearance::{Appearance, FullscreenMode}, blur, state::{Battery, SharedState}};
+
+/// Logical canvas of the native window. It never changes size; only the window region does.
+const HOT_ZONE: u32 = 3;
+const STRIP_WIDTH: u32 = 340;
+const STRIP_HEIGHT: u32 = 30;
+const EXPANDED_WIDTH: u32 = 420;
+const EXPANDED_HEIGHT: u32 = 280;
+/// Expanded region includes the soft shadow gutter below the surface.
+const EXPANDED_REGION_HEIGHT: u32 = 300;
 
 #[derive(Clone, Copy, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
-pub enum SurfaceMode { Compact, Transition, Expanded }
+pub enum SurfaceMode { Compact, Transition, Expanded, Hidden, Strip }
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct BlurBounds {
+    pub width: f64,
+    pub height: f64,
+    pub radius: f64,
+}
+
+impl BlurBounds {
+    fn validate(self) -> Result<Self, String> {
+        if !self.width.is_finite() || !(280.0..=560.0).contains(&self.width)
+            || !self.height.is_finite() || !(4.0..=f64::from(EXPANDED_HEIGHT)).contains(&self.height)
+            || !self.radius.is_finite() || !(0.0..=32.0).contains(&self.radius) {
+            return Err("Los límites del desenfoque deben tener ancho de 280 a 560 px, alto de 4 a 280 px y radio de 0 a 32 px.".into());
+        }
+        Ok(self)
+    }
+
+    fn settled(mode: SurfaceMode, appearance: Appearance) -> Self {
+        match mode {
+            SurfaceMode::Expanded => Self { width: f64::from(EXPANDED_WIDTH), height: f64::from(EXPANDED_HEIGHT), radius: 30.0 },
+            SurfaceMode::Strip => Self { width: f64::from(STRIP_WIDTH), height: f64::from(STRIP_HEIGHT), radius: 15.0 },
+            _ => Self { width: f64::from(appearance.width), height: f64::from(appearance.height), radius: 22.0 },
+        }
+    }
+}
 
 pub enum Request {
     Mode { mode: SurfaceMode, reply: oneshot::Sender<Result<bool, String>> },
     Appearance { appearance: Appearance, reply: oneshot::Sender<Result<Appearance, String>> },
+    BlurBounds { bounds: BlurBounds, reply: oneshot::Sender<Result<bool, String>> },
 }
 
 pub struct Desktop {
@@ -42,12 +78,20 @@ pub struct Desktop {
     requests: mpsc::Sender<Request>,
     appearance: Mutex<Appearance>,
     appearance_path: PathBuf,
+    /// True while the fullscreen strip replaces the capsule (read by the UI on startup).
+    strip: AtomicBool,
 }
 
 struct Layout {
     mode: SurfaceMode,
+    /// Window hidden because another app is fullscreen (fullscreen = hide).
     fullscreen: bool,
+    /// Fullscreen strip presented instead of the capsule (fullscreen = strip).
+    strip: bool,
     primary: Option<Primary>,
+    bounds: BlurBounds,
+    /// Whether native acrylic is currently enabled on the HWND.
+    blur_on: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -85,8 +129,13 @@ impl Desktop {
         if !unsafe { SetWindowSubclass(window, Some(borderless_proc), BORDERLESS_SUBCLASS_ID, 0) }.as_bool() {
             return Err(std::io::Error::other("No se pudo configurar la ventana sin marco nativo."));
         }
+        // The window remains hidden until the worker installs its initial region.
+        // Reject unavailable saved blur rather than showing a fake CSS fallback.
+        if appearance.blur {
+            blur::set_enabled(window, true).map_err(std::io::Error::other)?;
+        }
         let (requests, receiver) = mpsc::channel();
-        Ok((Self { hwnd, requests, appearance: Mutex::new(appearance), appearance_path }, receiver))
+        Ok((Self { hwnd, requests, appearance: Mutex::new(appearance), appearance_path, strip: AtomicBool::new(false) }, receiver))
     }
 
     fn handle(&self) -> HWND { HWND(self.hwnd as *mut std::ffi::c_void) }
@@ -94,6 +143,8 @@ impl Desktop {
     pub fn appearance(&self) -> Appearance {
         *self.appearance.lock().unwrap_or_else(|e| e.into_inner())
     }
+
+    pub fn strip_active(&self) -> bool { self.strip.load(Ordering::Relaxed) }
 
     pub async fn set_surface_mode(&self, mode: SurfaceMode) -> Result<bool, String> {
         let (reply, result) = oneshot::channel();
@@ -110,11 +161,18 @@ impl Desktop {
         result.await.map_err(|_| "El servicio de escritorio se ha detenido.".to_string())?
     }
 
-    // All HWND mutations run on the desktop worker. No shared lock is held while
-    // Windows synchronously delivers messages to the window's owning UI thread.
-    fn place(&self, primary: Primary, layout: &Layout) -> WinResult<()> {
+    pub async fn set_blur_bounds(&self, bounds: BlurBounds) -> Result<bool, String> {
+        let (reply, result) = oneshot::channel();
+        self.requests.send(Request::BlurBounds { bounds, reply })
+            .map_err(|_| "El servicio de escritorio no está disponible.".to_string())?;
+        result.await.map_err(|_| "El servicio de escritorio se ha detenido.".to_string())?
+    }
+
+    // Post-setup HWND mutations run on the desktop worker. No shared lock is held
+    // while Windows synchronously delivers messages to the owning UI thread.
+    fn place(&self, primary: Primary, layout: &mut Layout) -> WinResult<()> {
         let width = ((600 * primary.dpi + 48) / 96) as i32;
-        let height = ((260 * primary.dpi + 48) / 96) as i32;
+        let height = ((320 * primary.dpi + 48) / 96) as i32;
         let x = primary.rect.left + (primary.rect.right - primary.rect.left - width) / 2;
         unsafe {
             // Tao keeps caption/edge styles even with decorations=false. With a
@@ -138,7 +196,9 @@ impl Desktop {
             }
             SetWindowPos(self.handle(), HWND_TOPMOST, x, primary.rect.top, width, height, frame_flags)?;
         }
-        self.clip(primary, layout.mode, self.appearance())
+        let (mode, appearance, bounds) = (layout.mode, self.appearance(), layout.bounds);
+        self.surface(primary, mode, appearance, bounds, &mut layout.blur_on)
+            .map_err(|message| WinError::new(HRESULT(0x80004005_u32 as i32), message.as_str()))
     }
 
     fn sync_primary(&self, layout: &mut Layout) -> WinResult<Primary> {
@@ -150,11 +210,35 @@ impl Desktop {
         Ok(current)
     }
 
-    fn clip(&self, primary: Primary, mode: SurfaceMode, appearance: Appearance) -> WinResult<()> {
+    /// Install the window region for `mode`. Native blur is turned off BEFORE a region
+    /// shrinks to the hot zone and turned on only AFTER its silhouette is installed, so
+    /// acrylic never fills a rectangular gutter or the invisible hot zone.
+    fn surface(&self, primary: Primary, mode: SurfaceMode, appearance: Appearance, bounds: BlurBounds, blur_on: &mut bool) -> Result<(), String> {
+        let want = appearance.blur && mode != SurfaceMode::Hidden;
+        if *blur_on && !want {
+            blur::set_enabled(self.handle(), false)?;
+            *blur_on = false;
+        }
+        self.clip(primary, mode, appearance, bounds, want)
+            .map_err(|error| format!("No se pudo cambiar la región de la isla: {error}"))?;
+        if !*blur_on && want {
+            blur::set_enabled(self.handle(), true)?;
+            *blur_on = true;
+        }
+        Ok(())
+    }
+
+    fn clip(&self, primary: Primary, mode: SurfaceMode, appearance: Appearance, bounds: BlurBounds, silhouette: bool) -> WinResult<()> {
+        if silhouette {
+            let bounds = if mode == SurfaceMode::Transition { bounds } else { BlurBounds::settled(mode, appearance) };
+            return blur::clip(self.handle(), primary.dpi, bounds.width, bounds.height, bounds.radius);
+        }
         let (width, height) = match mode {
             SurfaceMode::Compact => (appearance.width, appearance.height + 12),
-            SurfaceMode::Transition => (appearance.width.max(420), 250),
-            SurfaceMode::Expanded => (420, 250),
+            SurfaceMode::Transition => (appearance.width.max(EXPANDED_WIDTH), EXPANDED_REGION_HEIGHT),
+            SurfaceMode::Expanded => (EXPANDED_WIDTH, EXPANDED_REGION_HEIGHT),
+            SurfaceMode::Hidden => (appearance.width, HOT_ZONE),
+            SurfaceMode::Strip => (STRIP_WIDTH, STRIP_HEIGHT + 12),
         };
         // Round outward from logical canvas coordinates so fractional DPI cannot
         // clip a surface edge. The region, unlike CSS pointer-events, passes the
@@ -175,34 +259,69 @@ impl Desktop {
         Ok(())
     }
 
-    fn visible(&self, visible: bool, primary: Primary, layout: &mut Layout) -> WinResult<()> {
+    fn present(&self, visible: bool, strip: bool, primary: Primary, layout: &mut Layout) -> Result<(), String> {
+        let appearance = self.appearance();
         if !visible {
             layout.fullscreen = true;
+            layout.strip = false;
             layout.mode = SurfaceMode::Compact;
+            layout.bounds = BlurBounds::settled(SurfaceMode::Compact, appearance);
             unsafe { let _ = ShowWindow(self.handle(), SW_HIDE); }
-            self.clip(primary, SurfaceMode::Compact, self.appearance())?;
+            self.surface(primary, SurfaceMode::Compact, appearance, layout.bounds, &mut layout.blur_on)?;
         } else {
-            // Fullscreen restoration always starts compact, never at a stale
-            // hover size queued before the island was hidden.
-            self.clip(primary, layout.mode, self.appearance())?;
+            // Restoration always starts from the resting state, never at a stale hover
+            // size queued before the island was hidden.
+            layout.mode = if strip || layout.strip { SurfaceMode::Compact } else { layout.mode };
+            layout.bounds = BlurBounds::settled(layout.mode, appearance);
+            self.surface(primary, layout.mode, appearance, layout.bounds, &mut layout.blur_on)?;
             unsafe {
                 SetWindowPos(self.handle(), HWND_TOPMOST, 0, 0, 0, 0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW)?;
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW)
+                    .map_err(|error| format!("No se pudo mostrar la isla: {error}"))?;
             }
             layout.fullscreen = false;
+            layout.strip = strip;
         }
+        self.strip.store(layout.strip, Ordering::Relaxed);
         Ok(())
     }
 
     fn request(&self, request: Request, layout: &mut Layout, app: &AppHandle, shared: &SharedState) {
         match request {
             Request::Mode { mode, reply } => {
-                let result = if layout.fullscreen && mode != SurfaceMode::Compact {
+                let rejected = if layout.strip { !matches!(mode, SurfaceMode::Transition | SurfaceMode::Strip) }
+                    else { mode == SurfaceMode::Strip || (layout.fullscreen && !matches!(mode, SurfaceMode::Compact | SurfaceMode::Hidden)) };
+                let result = if rejected {
                     Ok(false)
                 } else {
-                    self.sync_primary(layout).and_then(|current| self.clip(current, mode, self.appearance()))
-                        .map(|()| { layout.mode = mode; true })
-                        .map_err(|error| format!("No se pudo cambiar la región de la isla: {error}"))
+                    (|| -> Result<bool, String> {
+                        let current = self.sync_primary(layout)
+                            .map_err(|error| format!("No se pudo actualizar el monitor: {error}"))?;
+                        let appearance = self.appearance();
+                        self.surface(current, mode, appearance, layout.bounds, &mut layout.blur_on)?;
+                        layout.mode = mode;
+                        if mode != SurfaceMode::Transition {
+                            layout.bounds = BlurBounds::settled(mode, appearance);
+                        }
+                        Ok(true)
+                    })()
+                };
+                if let Err(error) = &result { shared.report(app, error); }
+                let _ = reply.send(result);
+            }
+            Request::BlurBounds { bounds, reply } => {
+                let result = if layout.fullscreen || !self.appearance().blur || layout.mode != SurfaceMode::Transition {
+                    // Settled/fullscreen state wins over any late animation IPC.
+                    Ok(false)
+                } else {
+                    bounds.validate().and_then(|bounds| {
+                        let current = self.sync_primary(layout)
+                            .map_err(|error| format!("No se pudo actualizar el monitor: {error}"))?;
+                        self.clip(current, layout.mode, self.appearance(), bounds, true)
+                            .map_err(|error| format!("No se pudo actualizar la silueta del desenfoque: {error}"))?;
+                        layout.bounds = bounds;
+                        Ok(true)
+                    })
                 };
                 if let Err(error) = &result { shared.report(app, error); }
                 let _ = reply.send(result);
@@ -219,20 +338,19 @@ impl Desktop {
         let previous = self.appearance();
         let current = self.sync_primary(layout)
             .map_err(|error| format!("No se pudo actualizar el monitor: {error}"))?;
-        if layout.mode != SurfaceMode::Expanded {
-            self.clip(current, layout.mode, appearance)
-                .map_err(|error| format!("No se pudo ajustar la región de la isla: {error}"))?;
-        }
-        if let Err(error) = appearance.save(&self.appearance_path) {
-            let mut message = format!("No se pudo guardar el tamaño de la isla: {error}");
-            if layout.mode != SurfaceMode::Expanded {
-                if let Err(restore) = self.clip(current, layout.mode, previous) {
-                    message.push_str(&format!(" No se pudo restaurar la región anterior: {restore}"));
-                }
+        let result = self.surface(current, layout.mode, appearance, layout.bounds, &mut layout.blur_on)
+            .and_then(|()| appearance.save(&self.appearance_path)
+                .map_err(|error| format!("No se pudo guardar la apariencia de la isla: {error}")));
+        if let Err(mut message) = result {
+            if let Err(restore) = self.surface(current, layout.mode, previous, layout.bounds, &mut layout.blur_on) {
+                message.push_str(&format!(" No se pudo restaurar la apariencia anterior: {restore}"));
             }
             return Err(message);
         }
         *self.appearance.lock().unwrap_or_else(|e| e.into_inner()) = appearance;
+        if layout.mode != SurfaceMode::Transition {
+            layout.bounds = BlurBounds::settled(layout.mode, appearance);
+        }
         Ok(appearance)
     }
 }
@@ -289,24 +407,32 @@ fn battery() -> WinResult<Option<Battery>> {
 pub fn start(app: AppHandle, shared: Arc<SharedState>, desktop: Arc<Desktop>,
     requests: mpsc::Receiver<Request>) -> std::io::Result<()> {
     std::thread::Builder::new().name("wild-island-desktop".into()).spawn(move || {
-        let mut layout = Layout { mode: SurfaceMode::Compact, fullscreen: false, primary: None };
+        let initial = if desktop.appearance().auto_hide { SurfaceMode::Hidden } else { SurfaceMode::Compact };
+        let mut layout = Layout {
+            mode: initial, fullscreen: false, strip: false, primary: None,
+            bounds: BlurBounds::settled(initial, desktop.appearance()),
+            blur_on: desktop.appearance().blur,
+        };
         let mut shown = false;
         let mut first = true;
+        let mut was_strip = false;
         let mut battery_at = Instant::now();
         let mut last_window_error = false;
         let mut tick_at = Instant::now();
         loop {
             if Instant::now() >= tick_at {
-                let tick = (|| -> WinResult<bool> {
+                let tick = (|| -> WinResult<(bool, bool)> {
                     let current = desktop.sync_primary(&mut layout)?;
-                    Ok(!fullscreen(desktop.handle(), current.rect)?)
+                    let covered = fullscreen(desktop.handle(), current.rect)?;
+                    let strip = covered && desktop.appearance().fullscreen == FullscreenMode::Strip;
+                    Ok((!covered || strip, strip))
                 })();
                 match tick {
-                    Ok(visible) => {
+                    Ok((visible, strip)) => {
                         last_window_error = false;
-                        if first || shown != visible || layout.fullscreen == visible {
+                        if first || shown != visible || layout.fullscreen == visible || layout.strip != strip {
                             let current = layout.primary.expect("El monitor se obtiene antes de cambiar la visibilidad");
-                            let result = desktop.visible(visible, current, &mut layout);
+                            let result = desktop.present(visible, strip, current, &mut layout);
                             if !visible {
                                 if let Err(error) = app.emit("island-collapsed", ()) {
                                     eprintln!("No se pudo notificar el modo compacto: {error}");
@@ -316,6 +442,12 @@ pub fn start(app: AppHandle, shared: Arc<SharedState>, desktop: Arc<Desktop>,
                                 Ok(()) => {
                                     shown = visible;
                                     first = false;
+                                    if was_strip != layout.strip {
+                                        was_strip = layout.strip;
+                                        if let Err(error) = app.emit("island-strip", was_strip) {
+                                            eprintln!("No se pudo notificar la tira de pantalla completa: {error}");
+                                        }
+                                    }
                                 }
                                 Err(error) => shared.report(&app, format!("No se pudo actualizar la visibilidad de la isla: {error}")),
                             }

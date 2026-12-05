@@ -15,7 +15,7 @@
         "label": "main",
         "title": "Wild Island",
         "width": 600,
-        "height": 260,
+        "height": 320,
         "visible": false,
         "focus": false,
         "decorations": false,
@@ -26,7 +26,7 @@
         "resizable": false,
         "maximizable": false,
         "minimizable": false,
-        "dragDropEnabled": false
+        "dragDropEnabled": true
       }
     ],
     "security": {
