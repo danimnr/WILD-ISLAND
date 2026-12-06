@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/logo.png" alt="Wild Island" width="140" style="border-radius: 28px" />
+<img src="assets/logo-neon.png" alt="Wild Island" width="140" style="border-radius: 28px" />
 
 # Wild Island
 
