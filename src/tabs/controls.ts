@@ -4,7 +4,8 @@ import type { TabContext, TabHandle, TabModule } from './types';
 
 // ---- Backend contract (src-tauri/src/controls.rs) ----
 interface Volume { available: boolean; level: number; muted: boolean; device: string | null; reason: string | null }
-interface Brightness { available: boolean; level: number; reason: string | null; source: 'wmi' | 'ddc' | null }
+interface Brightness { monitor_id: string; name: string; primary: boolean; available: boolean; level: number; reason: string | null; source: 'wmi' | 'ddc' | null }
+interface BrightnessMonitor { id: string; name: string; primary: boolean }
 interface RadioInfo { state: 'on' | 'off' | 'unavailable'; reason: string | null }
 interface Radios { wifi: RadioInfo; bluetooth: RadioInfo }
 type ModeId = 'efficiency' | 'balanced' | 'performance';
@@ -197,6 +198,25 @@ class SliderTile {
     this.raf = 0;
   }
 
+  dispose(): void {
+    this.stop();
+    window.removeEventListener('pointerup', this.release);
+    window.removeEventListener('pointercancel', this.release);
+  }
+
+  setLabel(label: string): void {
+    this.el.querySelector<HTMLElement>('.ct-label')!.textContent = label;
+    this.el.querySelector<HTMLElement>('.ct-label')!.title = label;
+    this.el.setAttribute('aria-label', label);
+    this.input.setAttribute('aria-label', label);
+  }
+
+  setError(reason: string): void {
+    this.el.dataset.error = 'true';
+    this.setSub(reason);
+    this.el.title = reason;
+  }
+
   setLoading(): void {
     this.ready = false;
     this.el.dataset.state = 'loading';
@@ -220,6 +240,7 @@ class SliderTile {
   setReady(level: number, sub: string): void {
     const wasReady = this.ready;
     this.ready = true;
+    delete this.el.dataset.error;
     this.el.dataset.state = 'ready';
     this.input.disabled = false;
     this.el.removeAttribute('title');
@@ -512,47 +533,92 @@ function mount(root: HTMLElement, context: TabContext): TabHandle {
     }
   };
 
-  // -- Brightness --
-  const brightnessTile = new SliderTile({
-    id: 'ct-brightness',
-    label: 'Brillo',
-    icon: ICONS.brightness,
-    button: null,
-    min: 1,
-    wheelStep: () => prefs.wheelStep,
-    onInput: (level) => brightnessPump.push(level),
-  }, context);
+  // -- Brightness: one independent queue and state for every physical display --
+  const brightnessList = document.createElement('div');
+  brightnessList.className = 'ct-brightness-list';
+  const brightnessStatus = document.createElement('p');
+  brightnessStatus.className = 'wi-muted ct-brightness-status';
+  brightnessStatus.textContent = context.native ? 'Consultando pantallas…' : NOT_NATIVE;
+  brightnessList.append(brightnessStatus);
+  type BrightnessEntry = { tile: SliderTile; pump: Pump<number> };
+  const brightnessEntries = new Map<string, BrightnessEntry>();
+  let brightnessGeneration = 0;
+  let brightnessSequence = 0;
 
-  const applyBrightness = (state: Brightness): void => {
+  const applyBrightness = (entry: BrightnessEntry, state: Brightness): void => {
+    entry.tile.setLabel(`Brillo · ${state.name}${state.primary ? ' · Principal' : ''}`);
     if (!state.available) {
-      brightnessTile.setUnavailable(state.reason ?? 'No compatible con este monitor');
-      return;
+      entry.tile.setUnavailable(state.reason ?? 'No compatible con este monitor');
+    } else {
+      entry.tile.setReady(state.level, state.source === 'wmi' ? 'Pantalla integrada' : 'Monitor externo (DDC/CI)');
     }
-    brightnessTile.setReady(state.level, state.source === 'wmi' ? 'Pantalla integrada' : 'Monitor externo (DDC/CI)');
   };
 
-  const brightnessPump = new Pump<number>(
-    120,
-    (_current, next) => next,
-    async (level) => {
-      let latest: Brightness | null;
-      try {
-        latest = await context.invoke<Brightness>('controls_brightness_set', { level: Math.round(level) });
-        clearError();
-      } catch (error) {
-        fail(message(error, 'No se pudo cambiar el brillo.'));
-        latest = await context.invoke<Brightness>('controls_brightness').catch(() => null);
+  const reconcileBrightness = (monitors: BrightnessMonitor[]): void => {
+    const connected = new Set(monitors.map((monitor) => monitor.id));
+    for (const [id, entry] of brightnessEntries) {
+      if (connected.has(id)) continue;
+      entry.pump.stop();
+      entry.tile.dispose();
+      entry.tile.el.remove();
+      brightnessEntries.delete(id);
+    }
+    for (const monitor of monitors) {
+      let entry = brightnessEntries.get(monitor.id);
+      if (!entry) {
+        const id = monitor.id;
+        const tile = new SliderTile({
+          id: `ct-brightness-${++brightnessSequence}`,
+          label: 'Brillo',
+          icon: ICONS.brightness,
+          button: null,
+          min: 1,
+          wheelStep: () => prefs.wheelStep,
+          onInput: (level) => brightnessEntries.get(id)?.pump.push(level),
+        }, context);
+        tile.el.classList.add('ct-monitor-brightness');
+        const pump = new Pump<number>(120, (_current, next) => next, async (level) => {
+          try {
+            const state = await context.invoke<Brightness>('controls_brightness_set', { monitorId: id, level: Math.round(level) });
+            const current = brightnessEntries.get(id);
+            if (disposed || !visible || current?.pump !== pump || pump.hasPending || tile.dragging) return;
+            applyBrightness(current, state);
+          } catch (error) {
+            if (disposed || !visible || brightnessEntries.get(id)?.pump !== pump) return;
+            tile.setError(message(error, 'No se pudo cambiar el brillo de esta pantalla.'));
+          }
+        });
+        entry = { tile, pump };
+        brightnessEntries.set(id, entry);
       }
-      if (latest && !brightnessPump.hasPending && !brightnessTile.dragging) applyBrightness(latest);
-    },
-  );
+      entry.tile.setLabel(`Brillo · ${monitor.name}${monitor.primary ? ' · Principal' : ''}`);
+      brightnessList.append(entry.tile.el);
+    }
+    brightnessStatus.hidden = monitors.length > 0;
+    if (monitors.length === 0) brightnessStatus.textContent = 'No hay pantallas conectadas.';
+  };
 
   const refreshBrightness = async (): Promise<void> => {
+    const generation = ++brightnessGeneration;
+    const current = (): boolean => !disposed && visible && generation === brightnessGeneration;
     try {
-      const state = await context.invoke<Brightness>('controls_brightness');
-      if (!brightnessTile.interacting && brightnessPump.idle) applyBrightness(state);
+      const monitors = await context.invoke<BrightnessMonitor[]>('get_monitors');
+      if (!current()) return;
+      reconcileBrightness(monitors);
+      const states = await context.invoke<Brightness[]>('controls_brightness');
+      if (!current()) return;
+      reconcileBrightness(states.map((state) => ({ id: state.monitor_id, name: state.name, primary: state.primary })));
+      for (const state of states) {
+        const entry = brightnessEntries.get(state.monitor_id);
+        if (entry && !entry.tile.interacting && entry.pump.idle) applyBrightness(entry, state);
+      }
     } catch (error) {
-      brightnessTile.setUnavailable(message(error, 'No disponible'));
+      if (!current()) return;
+      const reason = message(error, 'No se pudo consultar el brillo.');
+      if (brightnessEntries.size === 0) brightnessStatus.textContent = reason;
+      for (const entry of brightnessEntries.values()) {
+        if (!entry.tile.interacting && entry.pump.idle) entry.tile.setUnavailable(reason);
+      }
     }
   };
 
@@ -668,7 +734,7 @@ function mount(root: HTMLElement, context: TabContext): TabHandle {
 
   const blocks = {
     volume: fold(volumeTile.el),
-    brightness: fold(brightnessTile.el),
+    brightness: fold(brightnessList),
     radios: fold(toggles),
     power: fold(powerTile.el),
   };
@@ -694,7 +760,6 @@ function mount(root: HTMLElement, context: TabContext): TabHandle {
 
   const unavailableEverywhere = (reason: string): void => {
     volumeTile.setUnavailable(reason);
-    brightnessTile.setUnavailable(reason);
     tiles.wifi.setUnavailable(reason);
     tiles.bluetooth.setUnavailable(reason);
     powerTile.setUnavailable(reason);
@@ -713,6 +778,7 @@ function mount(root: HTMLElement, context: TabContext): TabHandle {
       if (!volumeTile.interacting && volumePump.idle) applyVolume(state);
     }));
     keep(context.listen<Radios>('controls-radios', (state) => applyRadios(state)));
+    keep(context.listen('monitors-changed', () => void refreshBrightness()));
   };
 
   const unsubscribe = (): void => {
@@ -740,7 +806,11 @@ function mount(root: HTMLElement, context: TabContext): TabHandle {
       visible = false;
       session += 1;
       volumeTile.stop();
-      brightnessTile.stop();
+      brightnessGeneration += 1;
+      for (const entry of brightnessEntries.values()) {
+        entry.pump.stop();
+        entry.tile.stop();
+      }
       unsubscribe();
       if (context.native) setWatch(false);
     },
@@ -749,9 +819,13 @@ function mount(root: HTMLElement, context: TabContext): TabHandle {
       visible = false;
       session += 1;
       volumePump.stop();
-      brightnessPump.stop();
-      volumeTile.stop();
-      brightnessTile.stop();
+      brightnessGeneration += 1;
+      volumeTile.dispose();
+      for (const entry of brightnessEntries.values()) {
+        entry.pump.stop();
+        entry.tile.dispose();
+      }
+      brightnessEntries.clear();
       unsubscribe();
       window.removeEventListener(PREFS_EVENT, onPrefs);
       if (context.native) setWatch(false);

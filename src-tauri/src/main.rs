@@ -3,6 +3,7 @@
 mod appearance;
 mod blur;
 mod desktop;
+mod monitors;
 mod media;
 mod prefs;
 mod state;
@@ -51,28 +52,46 @@ async fn media_action(action: media::Action, services: State<'_, Services>) -> R
 }
 
 #[tauri::command]
-async fn set_surface_mode(mode: desktop::SurfaceMode, services: State<'_, Services>) -> Result<bool, String> {
-    services.desktop.set_surface_mode(mode).await
+async fn set_surface_mode(window: tauri::WebviewWindow, mode: desktop::SurfaceMode, services: State<'_, Services>) -> Result<bool, String> {
+    let island = services.desktop.island(window.label()).await?;
+    island.set_surface_mode(mode).await
 }
 
 #[tauri::command]
-async fn set_blur_bounds(bounds: desktop::BlurBounds, services: State<'_, Services>) -> Result<bool, String> {
-    services.desktop.set_blur_bounds(bounds).await
+async fn set_blur_bounds(window: tauri::WebviewWindow, bounds: desktop::BlurBounds, services: State<'_, Services>) -> Result<bool, String> {
+    let island = services.desktop.island(window.label()).await?;
+    island.set_blur_bounds(bounds).await
 }
 
 #[tauri::command]
-fn get_appearance(services: State<'_, Services>) -> appearance::Appearance {
-    services.desktop.appearance()
+async fn get_appearance(window: tauri::WebviewWindow, services: State<'_, Services>) -> Result<appearance::Appearance, String> {
+    Ok(services.desktop.island(window.label()).await?.appearance())
 }
 
 #[tauri::command]
-async fn set_appearance(appearance: appearance::Appearance, services: State<'_, Services>) -> Result<appearance::Appearance, String> {
-    services.desktop.set_appearance(appearance).await
+async fn set_appearance(window: tauri::WebviewWindow, appearance: appearance::Appearance, services: State<'_, Services>) -> Result<appearance::Appearance, String> {
+    let island = services.desktop.island(window.label()).await?;
+    island.set_appearance(appearance).await
 }
 
 #[tauri::command]
-fn get_strip(services: State<'_, Services>) -> bool {
-    services.desktop.strip_active()
+async fn get_strip(window: tauri::WebviewWindow, services: State<'_, Services>) -> Result<bool, String> {
+    Ok(services.desktop.island(window.label()).await?.strip_active())
+}
+
+#[tauri::command]
+fn get_window_context(window: tauri::WebviewWindow, services: State<'_, Services>) -> Result<desktop::WindowContext, String> {
+    services.desktop.context(window.label())
+}
+
+#[tauri::command]
+fn get_monitors(services: State<'_, Services>) -> Vec<desktop::MonitorInfo> {
+    services.desktop.monitors()
+}
+
+#[tauri::command]
+async fn set_monitor_enabled(app: tauri::AppHandle, monitor_id: String, enabled: bool, services: State<'_, Services>) -> Result<Vec<desktop::MonitorInfo>, String> {
+    services.desktop.clone().set_monitor_enabled(app, monitor_id, enabled).await
 }
 
 #[tauri::command]
@@ -81,7 +100,8 @@ fn quit(app: tauri::AppHandle) { app.exit(0); }
 fn main() {
     let result = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![get_snapshot, get_backend_error, media_action,
-            set_surface_mode, set_blur_bounds, get_appearance, set_appearance, get_strip, quit,
+            set_surface_mode, set_blur_bounds, get_appearance, set_appearance, get_strip, get_window_context,
+            get_monitors, set_monitor_enabled, quit,
             prefs::get_prefs, prefs::set_pref,
             sysstats::stats_start, sysstats::stats_stop, sysstats::stats_now,
             mic::mic_state, mic::mic_toggle, mic::mic_hotkey_status, mic::mic_set_hotkey,
@@ -90,7 +110,7 @@ fn main() {
             reminders::timer_start, reminders::timer_pause, reminders::timer_reset, reminders::timer_status,
             shelf::shelf_list, shelf::shelf_remove, shelf::shelf_clear, shelf::shelf_open, shelf::shelf_reveal, shelf::shelf_thumbnail, shelf::shelf_drag_out, shelf::shelf_get_settings, shelf::shelf_set_settings,
             clipboard::clipboard_list, clipboard::clipboard_settings, clipboard::clipboard_image, clipboard::clipboard_copy, clipboard::clipboard_pin, clipboard::clipboard_remove, clipboard::clipboard_clear, clipboard::clipboard_set_paused, clipboard::clipboard_set_limit,
-            capture::capture_screen, capture::capture_open_folder, capture::capture_hide_island, capture::snip_start, capture::gamebar_toggle_record, capture::copy_text, capture::color_pick_start, capture::color_pick_cancel,
+            capture::capture_screen, capture::capture_open_folder, capture::capture_hide_island, capture::capture_get_settings, capture::snip_start, capture::gamebar_toggle_record, capture::copy_text, capture::color_pick_start, capture::color_pick_cancel,
             notifications::notifications_list, notifications::notifications_remove, notifications::notifications_clear, notifications::notifications_open_settings,
             controls::controls_watch, controls::controls_volume, controls::controls_volume_set, controls::controls_mute_set,
             controls::controls_brightness, controls::controls_brightness_set, controls::controls_radios,
@@ -98,11 +118,8 @@ fn main() {
             // REGISTER-COMMANDS (one `module::command,` per line)
         ])
         .setup(|app| {
-            let window = app.get_webview_window("main")
-                .ok_or("No se pudo encontrar la ventana de Wild Island.")?;
-            let appearance_path = app.path().app_config_dir()?.join("appearance.json");
-            let (desktop, desktop_requests) = desktop::Desktop::new(window.hwnd()?.0 as usize, appearance_path)?;
-            let desktop = Arc::new(desktop);
+            let desktop = Arc::new(desktop::Desktop::new(app.path().app_config_dir()?)
+                .map_err(std::io::Error::other)?);
             let shared = Arc::new(SharedState::default());
             let (requests, receiver) = mpsc::channel(8);
             app.manage(Services { shared: shared.clone(), desktop: desktop.clone(), requests });
@@ -131,15 +148,35 @@ fn main() {
             notifications::init(app.handle(), &shared)?;
             controls::init(app.handle(), &shared)?;
             // REGISTER-INIT (one `module::init(app.handle(), &shared)?;` per feature; runs before desktop::start)
-            desktop::start(app.handle().clone(), shared, desktop, desktop_requests)?;
+            desktop::start(app.handle().clone(), shared, desktop)?;
             Ok(())
         })
         .on_window_event(|window, event| {
-            if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
-                window.app_handle().exit(0);
+            match event {
+                tauri::WindowEvent::CloseRequested { .. } => window.app_handle().exit(0),
+                tauri::WindowEvent::Destroyed => {
+                    if let Some(services) = window.app_handle().try_state::<Services>() {
+                        services.desktop.release_window(window.label());
+                    }
+                    sysstats::release_window(window.app_handle(), window.label());
+                    controls::release_window(window.app_handle(), window.label());
+                }
+                _ => {}
             }
         })
-        .run(tauri::generate_context!());
+        .build(tauri::generate_context!())
+        .map(|app| app.run(|handle, event| {
+            match event {
+                // Windows disappearing during topology reconciliation must not
+                // quit the tray app; explicit app.exit(0) still exits normally.
+                tauri::RunEvent::ExitRequested { code: None, api, .. } => api.prevent_exit(),
+                tauri::RunEvent::Exit => {
+                    if let Some(services) = handle.try_state::<Services>() { services.desktop.stop(); }
+                    if let Some(service) = handle.try_state::<mic::MicService>() { service.shutdown(); }
+                }
+                _ => {}
+            }
+        }));
     if let Err(error) = result {
         let message: Vec<u16> = format!("No se pudo iniciar Wild Island.\n\n{error}")
             .encode_utf16().chain(Some(0)).collect();

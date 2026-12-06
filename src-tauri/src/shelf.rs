@@ -18,7 +18,7 @@ use std::{
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, DragDropEvent, Emitter, Manager, State, WindowEvent};
+use tauri::{AppHandle, DragDropEvent, Emitter, Manager, State, WebviewWindow, WindowEvent};
 use windows::{
     core::PCWSTR,
     Win32::{
@@ -387,7 +387,7 @@ impl Shelf {
     }
 
     /// Añade rutas soltadas (hilo de trabajo: copiar puede tardar).
-    fn add_paths(&self, app: &AppHandle, paths: Vec<PathBuf>) {
+    fn add_paths(&self, app: &AppHandle, target: &str, paths: Vec<PathBuf>) {
         let strings: Vec<String> = paths.iter().map(|p| p.to_string_lossy().into_owned()).collect();
         let (copy_mode, room, existing) = {
             let data = self.data.lock().unwrap_or_else(|e| e.into_inner());
@@ -444,7 +444,7 @@ impl Shelf {
             payload.error = Some(format!("La estantería admite como máximo {MAX_ITEMS} elementos."));
         }
         self.emit_items(app);
-        let _ = app.emit("shelf-added", payload);
+        let _ = app.emit_to(target, "shelf-added", payload);
     }
 }
 
@@ -479,10 +479,16 @@ pub fn init(app: &AppHandle, shared: &Arc<SharedState>) -> Result<(), Box<dyn st
         thumbs: Mutex::new(HashMap::new()),
         thumb_jobs: jobs,
     });
-    app.manage(shelf.clone());
+    app.manage(shelf);
+    Ok(())
+}
 
-    let window = app.get_webview_window("main").ok_or("No se pudo encontrar la ventana para la estantería.")?;
-    let handle = app.clone();
+/// Instala los eventos de soltar de una isla; los datos siguen siendo únicos para la aplicación.
+pub fn attach_window(window: &WebviewWindow) -> Result<(), String> {
+    let handle = window.app_handle().clone();
+    let shelf = handle.try_state::<Arc<Shelf>>()
+        .ok_or("El servicio de estantería no está disponible.")?.inner().clone();
+    let target = window.label().to_string();
     window.on_window_event(move |event| {
         let WindowEvent::DragDrop(drag) = event else { return };
         // Soltar sobre la propia isla un arrastre que sale de ella no debe volver a añadirse.
@@ -492,15 +498,15 @@ pub fn init(app: &AppHandle, shared: &Arc<SharedState>) -> Result<(), Box<dyn st
         match drag {
             DragDropEvent::Enter { paths, .. } => {
                 let names = paths.iter().take(3).filter_map(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).collect();
-                let _ = handle.emit("shelf-drag", DragPayload { phase: "enter", count: paths.len(), names });
+                let _ = handle.emit_to(&target, "shelf-drag", DragPayload { phase: "enter", count: paths.len(), names });
             }
             DragDropEvent::Drop { paths, .. } => {
-                let _ = handle.emit("shelf-drag", DragPayload { phase: "drop", count: paths.len(), names: Vec::new() });
-                let (shelf, handle, paths) = (shelf.clone(), handle.clone(), paths.clone());
-                std::thread::spawn(move || shelf.add_paths(&handle, paths));
+                let _ = handle.emit_to(&target, "shelf-drag", DragPayload { phase: "drop", count: paths.len(), names: Vec::new() });
+                let (shelf, handle, target, paths) = (shelf.clone(), handle.clone(), target.clone(), paths.clone());
+                std::thread::spawn(move || shelf.add_paths(&handle, &target, paths));
             }
             DragDropEvent::Leave => {
-                let _ = handle.emit("shelf-drag", DragPayload { phase: "leave", count: 0, names: Vec::new() });
+                let _ = handle.emit_to(&target, "shelf-drag", DragPayload { phase: "leave", count: 0, names: Vec::new() });
             }
             _ => {}
         }
@@ -624,7 +630,7 @@ pub async fn shelf_thumbnail(shelf: State<'_, Arc<Shelf>>, id: String) -> Result
 
 /// Arrastre nativo hacia otras aplicaciones. Resuelve cuando termina el arrastre.
 #[tauri::command]
-pub async fn shelf_drag_out(app: AppHandle, shelf: State<'_, Arc<Shelf>>, ids: Vec<String>) -> Result<DragOutResult, String> {
+pub async fn shelf_drag_out(app: AppHandle, window: WebviewWindow, shelf: State<'_, Arc<Shelf>>, ids: Vec<String>) -> Result<DragOutResult, String> {
     let items: Vec<StoredItem> = {
         let data = shelf.data.lock().unwrap_or_else(|e| e.into_inner());
         ids.iter().filter_map(|id| data.items.iter().find(|i| &i.id == id).cloned()).collect()
@@ -641,10 +647,7 @@ pub async fn shelf_drag_out(app: AppHandle, shelf: State<'_, Arc<Shelf>>, ids: V
         });
     }
     let paths: Vec<PathBuf> = present.iter().map(|i| PathBuf::from(&i.path)).collect();
-    let hwnd = app
-        .get_webview_window("main")
-        .ok_or("No se encontró la ventana de la isla.")?
-        .hwnd()
+    let hwnd = window.hwnd()
         .map_err(|e| format!("No se pudo obtener la ventana de la isla: {e}"))?
         .0 as isize;
 

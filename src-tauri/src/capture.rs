@@ -14,8 +14,8 @@ use std::{
     time::{Duration, Instant},
 };
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow, WindowEvent};
 use windows::{
     core::{w, PCWSTR},
     Win32::{
@@ -46,7 +46,7 @@ use windows::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClassNameW,
                 GetCursorPos, GetForegroundWindow, GetMessageW, GetWindow, GetWindowLongPtrW,
                 GetWindowLongW, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
-                IsIconic, IsWindow, IsWindowVisible, KillTimer, LoadCursorW, PostMessageW,
+                IsIconic, IsWindowVisible, KillTimer, LoadCursorW, PostMessageW,
                 PostQuitMessage, RegisterClassW, SetCursor, SetForegroundWindow, SetLayeredWindowAttributes,
                 SetTimer, SetWindowDisplayAffinity, SetWindowLongPtrW, TranslateMessage, CREATESTRUCTW,
                 GWLP_USERDATA, GWL_EXSTYLE, GW_HWNDNEXT, HMENU, IDC_CROSS, LWA_ALPHA, MSG,
@@ -58,7 +58,7 @@ use windows::{
         },
     },
 };
-use crate::state::SharedState;
+use crate::{state::SharedState, store};
 
 const CF_DIB: u32 = 8;
 const CF_UNICODETEXT: u32 = 13;
@@ -71,16 +71,60 @@ const PICK_INTERVAL_MS: u32 = 33;
 /// Seguridad: el selector se cierra solo si nadie lo confirma ni lo cancela.
 const PICK_TIMEOUT: Duration = Duration::from_secs(90);
 
-#[derive(Default)]
+#[derive(Default, Deserialize, Serialize)]
+pub struct CaptureSettings {
+    hidden: bool,
+}
+
+struct PickerSession {
+    owner: String,
+    hwnd: Option<isize>,
+    cancelled: bool,
+}
+
 pub struct CaptureState {
     /// Última captura guardada (para «Abrir carpeta»).
     last: Mutex<Option<PathBuf>>,
-    /// HWND del selector de color nativo activo.
-    picker: Mutex<Option<isize>>,
+    /// Reserva global del selector, incluida su preparación antes de crear el HWND.
+    picker: Mutex<Option<PickerSession>>,
+    settings: Mutex<CaptureSettings>,
+    settings_path: PathBuf,
 }
 
 pub fn init(app: &AppHandle, _shared: &std::sync::Arc<SharedState>) -> Result<(), Box<dyn Error>> {
-    app.manage(CaptureState::default());
+    let settings_path = store::path(app, "capture.json")?;
+    let settings = if settings_path.exists() {
+        store::load::<CaptureSettings>(&settings_path)?
+    } else {
+        let legacy: serde_json::Value = store::load(&store::path(app, "prefs.json")?)?;
+        let settings = CaptureSettings {
+            hidden: legacy.get("tools").and_then(|tools| tools.get("hideIsland")).and_then(|value| value.as_bool()).unwrap_or(false),
+        };
+        store::save(&settings_path, &settings)?;
+        settings
+    };
+    app.manage(CaptureState { last: Mutex::new(None), picker: Mutex::new(None), settings: Mutex::new(settings), settings_path });
+    Ok(())
+}
+
+/// Las islas nuevas heredan la exclusión global, incluso antes de cargar su frontend.
+pub fn attach_window(window: &WebviewWindow) -> Result<(), String> {
+    let app = window.app_handle().clone();
+    let state = app.try_state::<CaptureState>().ok_or("El servicio de captura no está disponible.")?;
+    apply_capture_hidden(window, lock(&state.settings).hidden)?;
+    let owner = window.label().to_string();
+    window.on_window_event(move |event| {
+        if matches!(event, WindowEvent::Destroyed) {
+            let state = app.state::<CaptureState>();
+            let mut picker = lock(&state.picker);
+            if let Some(session) = picker.as_mut().filter(|session| session.owner == owner) {
+                session.cancelled = true;
+                if let Some(hwnd) = session.hwnd {
+                    unsafe { let _ = PostMessageW(HWND(hwnd as *mut c_void), WM_CLOSE, WPARAM(0), LPARAM(0)); }
+                }
+            }
+        }
+    });
     Ok(())
 }
 
@@ -419,16 +463,13 @@ pub fn capture_open_folder(app: AppHandle, state: State<'_, CaptureState>) -> Re
     command.spawn().map(|_| ()).map_err(|e| format!("No se pudo abrir el Explorador de archivos: {e}"))
 }
 
-fn main_hwnd(app: &AppHandle) -> Result<HWND, String> {
-    let window = app.get_webview_window("main").ok_or("No se encontró la ventana de Wild Island.")?;
+fn window_hwnd(window: &WebviewWindow) -> Result<HWND, String> {
     let raw = window.hwnd().map_err(|e| format!("No se pudo obtener la ventana de Wild Island: {e}"))?;
     Ok(HWND(raw.0 as usize as *mut c_void))
 }
 
-/// Excluye (o no) la isla de capturas y grabaciones del sistema (Windows 10 2004 o posterior).
-#[tauri::command]
-pub fn capture_hide_island(app: AppHandle, hidden: bool) -> Result<(), String> {
-    let hwnd = main_hwnd(&app)?;
+fn apply_capture_hidden(window: &WebviewWindow, hidden: bool) -> Result<(), String> {
+    let hwnd = window_hwnd(window)?;
     unsafe { SetWindowDisplayAffinity(hwnd, if hidden { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE }) }.map_err(|e| {
         if hidden {
             format!("No se pudo ocultar la isla en las capturas (requiere Windows 10 versión 2004 o posterior): {}", e.message().trim())
@@ -436,6 +477,35 @@ pub fn capture_hide_island(app: AppHandle, hidden: bool) -> Result<(), String> {
             win_error("No se pudo volver a mostrar la isla en las capturas", e)
         }
     })
+}
+
+#[tauri::command]
+pub fn capture_get_settings(state: State<'_, CaptureState>) -> CaptureSettings {
+    CaptureSettings { hidden: lock(&state.settings).hidden }
+}
+
+/// Excluye todas las islas actuales y futuras, sin depender de las preferencias de una pantalla.
+#[tauri::command]
+pub fn capture_hide_island(app: AppHandle, state: State<'_, CaptureState>, hidden: bool) -> Result<(), String> {
+    let mut settings = lock(&state.settings);
+    let previous = settings.hidden;
+    let windows: Vec<_> = app.webview_windows().into_values().filter(|window| window.label().starts_with("island-")).collect();
+    let mut applied = Vec::new();
+    for window in &windows {
+        if let Err(message) = apply_capture_hidden(window, hidden) {
+            for window in applied { let _ = apply_capture_hidden(window, previous); }
+            return Err(message);
+        }
+        applied.push(window);
+    }
+    let next = CaptureSettings { hidden };
+    if let Err(error) = store::save(&state.settings_path, &next) {
+        for window in applied { let _ = apply_capture_hidden(window, previous); }
+        return Err(format!("No se pudo guardar la exclusión de capturas: {error}"));
+    }
+    *settings = next;
+    let _ = app.emit("capture-settings", &*settings);
+    Ok(())
 }
 
 // ───────────────────────────── Recorte y grabación ─────────────────────────────
@@ -549,8 +619,8 @@ fn game_bar_toggle(own: HWND) -> Result<GameBarOutcome, String> {
 
 /// Envía Win+Alt+R (iniciar/detener grabación de Xbox Game Bar). No se puede leer su estado.
 #[tauri::command]
-pub async fn gamebar_toggle_record(app: AppHandle) -> Result<GameBarOutcome, String> {
-    let own = main_hwnd(&app)?.0 as usize;
+pub async fn gamebar_toggle_record(window: WebviewWindow) -> Result<GameBarOutcome, String> {
+    let own = window_hwnd(&window)?.0 as usize;
     tauri::async_runtime::spawn_blocking(move || game_bar_toggle(HWND(own as *mut c_void)))
         .await
         .map_err(|e| format!("El envío del atajo se interrumpió: {e}"))?
@@ -603,6 +673,7 @@ fn sample(frame: &Frame, x: i32, y: i32) -> PickSample {
 
 struct PickerCtx {
     app: AppHandle,
+    owner: String,
     frame: Frame,
     deadline: Instant,
     last: Option<(i32, i32)>,
@@ -613,7 +684,7 @@ impl PickerCtx {
     fn finish(&mut self, hwnd: HWND, color: Option<String>) {
         if self.finished { return; }
         self.finished = true;
-        let _ = self.app.emit("color-pick-end", PickEnd { hex: color });
+        let _ = self.app.emit_to(&self.owner, "color-pick-end", PickEnd { hex: color });
         unsafe { let _ = DestroyWindow(hwnd); }
     }
 }
@@ -642,7 +713,7 @@ unsafe extern "system" fn picker_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
             } else if let Some(position) = cursor() {
                 if picker.last != Some(position) {
                     picker.last = Some(position);
-                    let _ = picker.app.emit("color-pick-sample", sample(&picker.frame, position.0, position.1));
+                    let _ = picker.app.emit_to(&picker.owner, "color-pick-sample", sample(&picker.frame, position.0, position.1));
                 }
             }
             LRESULT(0)
@@ -694,7 +765,11 @@ unsafe extern "system" fn picker_proc(hwnd: HWND, message: u32, wparam: WPARAM, 
     }
 }
 
-fn run_picker(app: AppHandle, frame: Frame, ready: mpsc::Sender<Result<(), String>>) {
+fn run_picker(app: &AppHandle, owner: String, frame: Frame, ready: mpsc::Sender<Result<(), String>>) {
+    if lock(&app.state::<CaptureState>().picker).as_ref().is_none_or(|session| session.cancelled) {
+        let _ = ready.send(Err("El selector de color se canceló.".into()));
+        return;
+    }
     unsafe {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let (left, top, width, height) = (frame.left, frame.top, frame.width as i32, frame.height as i32);
@@ -712,6 +787,7 @@ fn run_picker(app: AppHandle, frame: Frame, ready: mpsc::Sender<Result<(), Strin
 
         let ctx = Box::into_raw(Box::new(PickerCtx {
             app: app.clone(),
+            owner,
             frame,
             deadline: Instant::now() + PICK_TIMEOUT,
             last: None,
@@ -741,7 +817,14 @@ fn run_picker(app: AppHandle, frame: Frame, ready: mpsc::Sender<Result<(), Strin
         let _ = SetForegroundWindow(hwnd);
         let _ = SetFocus(hwnd);
         SetTimer(hwnd, 1, PICK_INTERVAL_MS, None);
-        lock(&app.state::<CaptureState>().picker).replace(hwnd.0 as isize);
+        {
+            let state = app.state::<CaptureState>();
+            let mut picker = lock(&state.picker);
+            if let Some(session) = picker.as_mut() {
+                session.hwnd = Some(hwnd.0 as isize);
+                if session.cancelled { let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0)); }
+            }
+        }
         let _ = ready.send(Ok(()));
 
         let mut msg = MSG::default();
@@ -749,37 +832,61 @@ fn run_picker(app: AppHandle, frame: Frame, ready: mpsc::Sender<Result<(), Strin
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        lock(&app.state::<CaptureState>().picker).take();
     }
 }
 
 /// Congela el monitor principal y abre una capa que sigue el cursor a 30 Hz hasta confirmar
 /// (clic o Intro) o cancelar (Esc o clic derecho). Eventos: `color-pick-sample` y `color-pick-end`.
 #[tauri::command]
-pub async fn color_pick_start(app: AppHandle, state: State<'_, CaptureState>) -> Result<(), String> {
-    if let Some(hwnd) = *lock(&state.picker) {
-        if unsafe { IsWindow(HWND(hwnd as *mut c_void)) }.as_bool() {
+pub async fn color_pick_start(app: AppHandle, window: WebviewWindow, state: State<'_, CaptureState>) -> Result<(), String> {
+    let owner = window.label().to_string();
+    {
+        let mut picker = lock(&state.picker);
+        if picker.is_some() {
             return Err("Ya hay un selector de color activo.".into());
         }
+        *picker = Some(PickerSession { owner: owner.clone(), hwnd: None, cancelled: false });
     }
-    let frame = tauri::async_runtime::spawn_blocking(grab_primary)
-        .await
-        .map_err(|e| format!("La captura se interrumpió: {e}"))??;
+    let frame = match tauri::async_runtime::spawn_blocking(grab_primary).await {
+        Ok(Ok(frame)) => frame,
+        outcome => {
+            lock(&state.picker).take();
+            return Err(match outcome {
+                Ok(Err(message)) => message,
+                Err(error) => format!("La captura se interrumpió: {error}"),
+                Ok(Ok(_)) => unreachable!(),
+            });
+        }
+    };
     let (tx, rx) = mpsc::channel();
-    thread::Builder::new()
-        .name("color-picker".into())
-        .spawn(move || run_picker(app, frame, tx))
-        .map_err(|e| format!("No se pudo iniciar el selector de color: {e}"))?;
-    tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(Duration::from_secs(3)))
+    if let Err(error) = thread::Builder::new().name("color-picker".into()).spawn(move || {
+        run_picker(&app, owner, frame, tx);
+        lock(&app.state::<CaptureState>().picker).take();
+    }) {
+        lock(&state.picker).take();
+        return Err(format!("No se pudo iniciar el selector de color: {error}"));
+    }
+    let result = tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(Duration::from_secs(3)))
         .await
-        .map_err(|e| format!("El selector de color se interrumpió: {e}"))?
-        .map_err(|_| "El selector de color no respondió.".to_string())?
+        .map_err(|e| format!("El selector de color se interrumpió: {e}"))
+        .and_then(|result| result.map_err(|_| "El selector de color no respondió.".to_string()))
+        .and_then(|result| result);
+    if result.is_err() { cancel_picker(&state, window.label()); }
+    result
 }
 
 #[tauri::command]
-pub fn color_pick_cancel(state: State<'_, CaptureState>) {
-    if let Some(hwnd) = *lock(&state.picker) {
-        unsafe { let _ = PostMessageW(HWND(hwnd as *mut c_void), WM_CLOSE, WPARAM(0), LPARAM(0)); }
+pub fn color_pick_cancel(window: WebviewWindow, state: State<'_, CaptureState>) {
+    cancel_picker(&state, window.label());
+}
+
+fn cancel_picker(state: &CaptureState, owner: &str) {
+    let mut picker = lock(&state.picker);
+    if let Some(session) = picker.as_mut().filter(|session| session.owner == owner) {
+        session.cancelled = true;
+        if let Some(hwnd) = session.hwnd {
+            unsafe { let _ = PostMessageW(HWND(hwnd as *mut c_void), WM_CLOSE, WPARAM(0), LPARAM(0)); }
+        }
     }
 }
 

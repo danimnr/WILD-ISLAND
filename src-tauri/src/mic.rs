@@ -252,16 +252,6 @@ pub fn init(app: &AppHandle, shared: &Arc<SharedState>) -> Result<(), Box<dyn st
         done: Mutex::new(Some((audio_done_rx, hotkey_done_rx))),
     });
 
-    // Release the shortcut and callbacks when the window goes away (tray exit relies on the OS
-    // releasing them at process teardown).
-    if let Some(window) = app.get_webview_window("main") {
-        let handle = app.clone();
-        window.on_window_event(move |event| {
-            if matches!(event, tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed) {
-                handle.state::<MicService>().shutdown();
-            }
-        });
-    }
     Ok(())
 }
 

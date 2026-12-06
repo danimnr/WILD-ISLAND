@@ -30,8 +30,15 @@ type PickSample = { x: number; y: number; hex: string | null; grid: string };
 type PickEnd = { hex: string | null };
 type EyeDropperConstructor = new () => { open(options?: { signal?: AbortSignal }): Promise<{ sRGBHex: string }> };
 
-type Prefs = { hideIsland: boolean };
-const PREFS_KEY = 'tools';
+type CaptureSettings = { hidden: boolean };
+let captureHidden = false;
+
+function applyCaptureSettings(settings: CaptureSettings): void {
+  captureHidden = settings.hidden;
+  document.querySelectorAll<HTMLButtonElement>('.tl-capture-hidden').forEach((toggle) => {
+    toggle.setAttribute('aria-checked', String(captureHidden));
+  });
+}
 const COLORS_KEY = 'tools-colors';
 const MAX_COLORS = 12;
 const GRID = 11;
@@ -112,22 +119,27 @@ const tools: TabModule = {
   order: 70,
 
   start(context) {
-    // The exclusion lives on the native window, so it has to be re-applied on every launch.
-    if (context.load<Prefs>(PREFS_KEY, { hideIsland: false }).hideIsland && context.native) {
-      context.invoke('capture_hide_island', { hidden: true }).catch((error) => context.showError(messageOf(error)));
-    }
+    if (!context.native) return;
+    void (async () => {
+      try {
+        await context.listen<CaptureSettings>('capture-settings', applyCaptureSettings);
+        applyCaptureSettings(await context.invoke<CaptureSettings>('capture_get_settings'));
+      } catch (error) {
+        context.showError(messageOf(error));
+      }
+    })();
   },
 
   settings(root, context) {
     root.innerHTML = `
       <div class="appearance-row tl-setting">
-        <label id="tl-hide-label">Ocultar la isla en capturas <span class="wi-muted">Windows 10 (2004) o posterior</span></label>
-        <button class="wi-switch" type="button" role="switch" aria-checked="false" aria-labelledby="tl-hide-label" aria-describedby="tl-hide-message"></button>
+        <label id="tl-hide-label">Ocultar todas las islas en capturas <span class="wi-muted">Opción compartida · Windows 10 (2004) o posterior</span></label>
+        <button class="wi-switch tl-capture-hidden" type="button" role="switch" aria-checked="false" aria-labelledby="tl-hide-label" aria-describedby="tl-hide-message"></button>
       </div>
       <div class="tl-set-message" id="tl-hide-message" role="status" aria-live="polite"></div>`;
     const toggle = root.querySelector<HTMLButtonElement>('.wi-switch')!;
     const message = root.querySelector<HTMLElement>('.tl-set-message')!;
-    toggle.setAttribute('aria-checked', String(context.load<Prefs>(PREFS_KEY, { hideIsland: false }).hideIsland));
+    toggle.setAttribute('aria-checked', String(captureHidden));
     toggle.addEventListener('click', () => {
       const next = toggle.getAttribute('aria-checked') !== 'true';
       toggle.setAttribute('aria-checked', String(next));
@@ -136,10 +148,9 @@ const tools: TabModule = {
         ? context.invoke('capture_hide_island', { hidden: next })
         : Promise.reject('Esta opción solo está disponible en la aplicación de Windows.');
       request.then(() => {
-        context.save(PREFS_KEY, { ...context.load<Prefs>(PREFS_KEY, { hideIsland: false }), hideIsland: next });
         swapContent(message, null);
       }, (error) => {
-        toggle.setAttribute('aria-checked', String(!next));
+        toggle.setAttribute('aria-checked', String(captureHidden));
         const note = el('p', 'tl-set-error');
         note.textContent = messageOf(error);
         swapContent(message, note);

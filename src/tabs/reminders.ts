@@ -139,6 +139,7 @@ const alertKey = (alert: Pick<Alert, 'kind' | 'id'>): string => `${alert.kind}:$
 
 let pulse: Animation | null = null;
 let pulseTimer = 0;
+const presentedAlerts = new Set<string>();
 
 /** Atención suave en el botón de la pestaña: unos pulsos y se detiene (sin animación permanente). */
 function nudgeBadge(): void {
@@ -160,7 +161,11 @@ function afterAlertsChanged(): void {
   const ctx = store.ctx;
   const count = store.alerts.length;
   ctx?.setBadge('reminders', count > 0 ? String(count) : null);
-  ctx?.holdOpen('reminders-alert', count > 0);
+  const active = new Set(store.alerts.map(alertKey));
+  for (const key of presentedAlerts) {
+    if (!active.has(key)) presentedAlerts.delete(key);
+  }
+  ctx?.holdOpen('reminders-alert', presentedAlerts.size > 0);
   if (count === 0) {
     window.clearTimeout(pulseTimer);
     pulse?.cancel();
@@ -169,7 +174,7 @@ function afterAlertsChanged(): void {
   notify();
 }
 
-function pushAlert(alert: Alert, fresh: boolean): void {
+function pushAlert(alert: Alert): void {
   const key = alertKey(alert);
   const index = store.alerts.findIndex((item) => alertKey(item) === key);
   if (index >= 0) {
@@ -180,11 +185,18 @@ function pushAlert(alert: Alert, fresh: boolean): void {
   store.alerts.push(alert);
   store.alerts.sort((a, b) => (a.kind === b.kind ? a.due - b.due : a.kind === 'timer' ? 1 : -1));
   afterAlertsChanged();
-  const ctx = store.ctx;
-  if (!ctx) return;
-  ctx.expand('reminders');
+}
+
+/** Presentación dirigida por el coordinador nativo: nunca se ejecuta en las demás islas. */
+function presentAlert(alert: Alert): void {
+  pushAlert(alert);
+  const key = alertKey(alert);
+  if (presentedAlerts.has(key)) return;
+  presentedAlerts.add(key);
+  afterAlertsChanged();
+  store.ctx?.expand('reminders');
   nudgeBadge();
-  if (fresh || store.alerts.length === 1) playSound();
+  playSound();
 }
 
 function playSound(): void {
@@ -256,7 +268,8 @@ async function boot(ctx: TabContext): Promise<void> {
     await Promise.all([
       ctx.listen<Reminder[]>('reminders-changed', onReminders),
       ctx.listen<TimerStatus>('timer-state', onTimer),
-      ctx.listen<Alert>('reminder-due', (alert) => pushAlert(alert, true)),
+      ctx.listen<Alert>('reminder-due', pushAlert),
+      ctx.listen<Alert>('reminder-present', presentAlert),
     ]);
   } catch (error) {
     store.loadError = messageOf(error);
@@ -267,7 +280,7 @@ async function boot(ctx: TabContext): Promise<void> {
   // La interfaz puede cargarse después del aviso: recupera los pendientes.
   try {
     const pending = await ctx.invoke<Alert[]>('reminders_pending');
-    for (const alert of pending) pushAlert(alert, false);
+    for (const alert of pending) pushAlert(alert);
   } catch (error) {
     ctx.showError(messageOf(error));
   }
@@ -1210,7 +1223,7 @@ function mountView(root: HTMLElement, context: TabContext): TabHandle {
         // Falló: el aviso sigue pendiente.
         secondary.disabled = false;
         main.disabled = false;
-        pushAlert(current, false);
+        pushAlert(current);
       });
     };
     if (alert.kind === 'timer') {

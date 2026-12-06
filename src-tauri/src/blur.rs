@@ -1,4 +1,4 @@
-use std::mem::size_of;
+use std::{cell::RefCell, mem::size_of};
 use windows::{
     core::{Error as WinError, HRESULT, Interface, Result as WinResult},
     Foundation::Numerics::{Vector2, Vector3},
@@ -34,6 +34,30 @@ impl Drop for DispatcherLifetime {
     }
 }
 
+thread_local! {
+    // The UI thread, not whichever island happened to be created first, owns
+    // our queue. Keep it alive across every window disable and hotplug cycle.
+    static DISPATCHER: RefCell<Option<DispatcherLifetime>> = const { RefCell::new(None) };
+}
+
+fn ensure_dispatcher() -> WinResult<()> {
+    DISPATCHER.with(|slot| {
+        if slot.borrow().is_none() {
+            let controller = if DispatcherQueue::GetForCurrentThread().is_ok() { None } else {
+                Some(unsafe {
+                    CreateDispatcherQueueController(DispatcherQueueOptions {
+                        dwSize: size_of::<DispatcherQueueOptions>() as u32,
+                        threadType: DQTYPE_THREAD_CURRENT,
+                        apartmentType: DQTAT_COM_NONE,
+                    })?
+                })
+            };
+            *slot.borrow_mut() = Some(DispatcherLifetime(controller));
+        }
+        Ok(())
+    })
+}
+
 struct ShoulderStrip {
     left: SpriteVisual,
     right: SpriteVisual,
@@ -50,7 +74,6 @@ pub struct Backdrop {
     body_geometry: CompositionRoundedRectangleGeometry,
     shoulders: Vec<ShoulderStrip>,
     compositor: Compositor,
-    _dispatcher: DispatcherLifetime,
 }
 
 impl Backdrop {
@@ -60,19 +83,9 @@ impl Backdrop {
     }
 
     fn create(hwnd: HWND) -> WinResult<Self> {
-        // A desktop compositor needs a DispatcherQueue on its creating thread.
         // CURRENT uses the existing UI apartment; it must not reinitialize COM.
-        let dispatcher = DispatcherLifetime(if DispatcherQueue::GetForCurrentThread().is_ok() {
-            None
-        } else {
-            Some(unsafe {
-                CreateDispatcherQueueController(DispatcherQueueOptions {
-                    dwSize: size_of::<DispatcherQueueOptions>() as u32,
-                    threadType: DQTYPE_THREAD_CURRENT,
-                    apartmentType: DQTAT_COM_NONE,
-                })?
-            })
-        });
+        // A queue created here belongs to the UI lifetime, never to one island.
+        ensure_dispatcher()?;
         let compositor = Compositor::new()?;
         let interop: ICompositorDesktopInterop = compositor.cast()?;
         // false puts the composition tree below child HWNDs (the WebView).
@@ -119,7 +132,6 @@ impl Backdrop {
         // The target starts without a root: enabling is an explicit operation.
         Ok(Self {
             target, root, body, body_geometry, shoulders, compositor,
-            _dispatcher: dispatcher,
         })
     }
 

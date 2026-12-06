@@ -1,5 +1,6 @@
 export type FontId = 'nunito' | 'segoe' | 'inter' | 'jetbrains' | 'arial' | 'georgia' | 'trebuchet' | 'consolas';
 export type FullscreenMode = 'hide' | 'strip';
+export type Activation = 'hover' | 'click';
 
 export type Appearance = {
   width: number;
@@ -8,6 +9,7 @@ export type Appearance = {
   blur: boolean;
   font: FontId;
   auto_hide: boolean;
+  activation: Activation;
   fullscreen: FullscreenMode;
 };
 
@@ -23,7 +25,7 @@ export const fonts: ReadonlyArray<{ id: FontId; label: string; family: string }>
 ];
 
 export const defaultAppearance: Appearance = {
-  width: 380, height: 42, color: 0, blur: false, font: 'nunito', auto_hide: false, fullscreen: 'hide',
+  width: 380, height: 42, color: 0, blur: false, font: 'nunito', auto_hide: false, activation: 'hover', fullscreen: 'hide',
 };
 
 export function isFontId(value: unknown): value is FontId {

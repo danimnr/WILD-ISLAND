@@ -1,12 +1,10 @@
 //! Estadísticas del sistema (CPU, RAM, GPU, red) para la franja de juego y los widgets.
 //!
-//! Contrato: `stats_start`/`stats_stop` (con contador de referencias), evento `stats` una vez por
-//! segundo mientras el contador sea > 0 y `stats_now` (muestra puntual).
+//! Contrato: `stats_start`/`stats_stop` (referencias por ventana), evento `stats` una vez por
+//! segundo mientras exista algún consumidor y `stats_now` (muestra puntual).
 //!
-//! Consumo en reposo: un único hilo vive aparcado en una `Condvar` (cero CPU, sin temporizador)
-//! mientras el contador es 0. Al pasar de 0 a 1 se despierta, abre la consulta PDH y toma las
-//! lecturas base; al volver a 0 cierra la consulta PDH y se aparca otra vez.
-//! `stats_start` y `stats_stop` solo tocan un contador bajo un `Mutex`.
+//! Un único hilo duerme en una `Condvar` sin consumidores. Cada ventana conserva sus propias
+//! referencias (franja y widgets pueden coexistir); destruirla elimina todas sus referencias.
 
 use std::{
     collections::HashMap,
@@ -15,7 +13,7 @@ use std::{
 };
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use windows::{
     core::{w, PCWSTR},
     Win32::{
@@ -298,8 +296,8 @@ impl Sampler {
 
 #[derive(Default)]
 struct Control {
-    /// Número de consumidores activos.
-    count: Mutex<u32>,
+    /// Referencias independientes por ventana (franja y widgets).
+    subscribers: Mutex<HashMap<String, u32>>,
     wake: Condvar,
     latest: Mutex<Option<(Instant, Stats)>>,
 }
@@ -325,9 +323,9 @@ fn run(app: &AppHandle, shared: &SharedState, control: &Control) {
     loop {
         // Aparcado: sin CPU hasta que `stats_start` despierte el hilo.
         {
-            let mut count = lock(&control.count);
-            while *count == 0 {
-                count = control.wake.wait(count).unwrap_or_else(|e| e.into_inner());
+            let mut subscribers = lock(&control.subscribers);
+            while subscribers.is_empty() {
+                subscribers = control.wake.wait(subscribers).unwrap_or_else(|e| e.into_inner());
             }
         }
         let mut sampler = match Sampler::new() {
@@ -350,41 +348,58 @@ fn run(app: &AppHandle, shared: &SharedState, control: &Control) {
                 Err(message) => shared.report(app, message),
             }
         }
-        // Contador a 0: se suelta la consulta PDH y se descarta la última muestra.
+        // Sin consumidores: se suelta la consulta PDH y se descarta la última muestra.
         drop(sampler);
         *lock(&control.latest) = None;
     }
 }
 
-/// Espera un periodo; devuelve false en cuanto el contador llega a 0.
+/// Espera un periodo; devuelve false en cuanto no quedan consumidores.
 fn wait_period(control: &Control) -> bool {
     let deadline = Instant::now() + PERIOD;
-    let mut count = lock(&control.count);
+    let mut subscribers = lock(&control.subscribers);
     loop {
-        if *count == 0 {
+        if subscribers.is_empty() {
             return false;
         }
         let Some(remaining) = deadline.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()) else {
             return true;
         };
-        count = control.wake.wait_timeout(count, remaining).unwrap_or_else(|e| e.into_inner()).0;
+        subscribers = control.wake.wait_timeout(subscribers, remaining).unwrap_or_else(|e| e.into_inner()).0;
     }
 }
 
 #[tauri::command]
-pub fn stats_start(state: State<'_, StatsState>) {
-    let mut count = lock(&state.0.count);
+pub fn stats_start(window: WebviewWindow, state: State<'_, StatsState>) {
+    let mut subscribers = lock(&state.0.subscribers);
+    let idle = subscribers.is_empty();
+    let count = subscribers.entry(window.label().to_string()).or_default();
     *count = count.saturating_add(1);
-    if *count == 1 {
+    if idle {
         state.0.wake.notify_all();
     }
 }
 
 #[tauri::command]
-pub fn stats_stop(state: State<'_, StatsState>) {
-    let mut count = lock(&state.0.count);
-    *count = count.saturating_sub(1);
-    if *count == 0 {
+pub fn stats_stop(window: WebviewWindow, state: State<'_, StatsState>) {
+    let mut subscribers = lock(&state.0.subscribers);
+    if let Some(count) = subscribers.get_mut(window.label()) {
+        *count = count.saturating_sub(1);
+        if *count == 0 {
+            subscribers.remove(window.label());
+        }
+    }
+    if subscribers.is_empty() {
+        state.0.wake.notify_all();
+    }
+}
+
+/// El cierre de una isla no debe dejar referencias huérfanas ni detener las otras.
+pub fn release_window(app: &AppHandle, label: &str) {
+    let Some(state) = app.try_state::<StatsState>() else { return };
+    let mut subscribers = lock(&state.0.subscribers);
+    subscribers.remove(label);
+    if subscribers.is_empty() {
         state.0.wake.notify_all();
     }
 }

@@ -1,12 +1,14 @@
-// Ajustes: Aspecto · Tamaño · Comportamiento · Funciones. Pure UI: the island shell decides what
+// Ajustes por pantalla: Aspecto · Tamaño · Comportamiento · Funciones · Monitores.
 // preview/commit mean (native persistence, region, blur) through SettingsHost.
 import { type Appearance, defaultAppearance, fonts, hex, presets } from '../appearance';
-import { duration, ease, glide, release } from '../motion';
-import { prefs, setPref, speedSteps } from '../prefs';
+import { duration, ease, glide, keyedList, morphText, release, type KeyedList } from '../motion';
+import { flushPrefs, prefs, setPref, speedSteps } from '../prefs';
 import type { TabContext, TabModule } from '../tabs/types';
 
 export interface SettingsHost {
   appearance(): Appearance;
+  /** Identity of the screen whose profile this island edits; null in the browser preview. */
+  monitorContext(): { monitor_id: string; monitor_name: string } | null;
   /** Apply immediately (no persistence). */
   preview(patch: Partial<Appearance>): void;
   /** Persist the current preview natively. */
@@ -20,15 +22,30 @@ export interface SettingsHost {
   prefsChanged(): void;
 }
 
-export type SettingsPageId = 'aspecto' | 'tamano' | 'comportamiento' | 'funciones';
+export type SettingsPageId = 'aspecto' | 'tamano' | 'comportamiento' | 'funciones' | 'monitores';
 const pageList: ReadonlyArray<{ id: SettingsPageId; label: string }> = [
   { id: 'aspecto', label: 'Aspecto' },
   { id: 'tamano', label: 'Tamaño' },
   { id: 'comportamiento', label: 'Comportamiento' },
   { id: 'funciones', label: 'Funciones' },
+  { id: 'monitores', label: 'Monitores' },
 ];
 
 type Sync = () => void;
+type Hint = string | (() => string);
+type MonitorInfo = {
+  id: string;
+  name: string;
+  device_name: string;
+  primary: boolean;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  dpi: number;
+  enabled: boolean;
+  window_label: string | null;
+};
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, html?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -45,11 +62,15 @@ export interface Settings {
   selectPage(id: SettingsPageId, focus?: boolean, animate?: boolean): void;
   /** Re-read every control from the current appearance/preferences. */
   sync(): void;
+  /** Release backend subscriptions when this island closes. */
+  dispose(): void;
   root: HTMLElement;
 }
 
 export function createSettings(root: HTMLElement, host: SettingsHost): Settings {
   const syncs: Sync[] = [];
+  let disposed = false;
+  let unlistenMonitors: (() => void) | undefined;
   let seq = 0;
   const uid = (name: string): string => `ajuste-${name}-${seq++}`;
 
@@ -57,6 +78,17 @@ export function createSettings(root: HTMLElement, host: SettingsHost): Settings 
   tabsBar.setAttribute('role', 'tablist');
   tabsBar.setAttribute('aria-label', 'Secciones de ajustes');
   const pagesHost = el('div', 'settings-pages');
+  const screenContext = el('div', 'settings-context');
+  const screenName = el('strong');
+  const screenScope = el('small');
+  screenContext.append(screenName, screenScope);
+  syncs.push(() => {
+    const monitor = host.monitorContext();
+    const name = monitor ? `Editando: ${monitor.monitor_name}` : host.context.native ? 'Pantalla actual' : 'Vista previa del navegador';
+    morphText(screenName, name);
+    screenName.title = name;
+    morphText(screenScope, host.context.native ? 'Personalización independiente de esta isla' : 'Configuración por pantalla disponible en Windows');
+  });
   const actions = el('div', 'settings-actions');
   const reset = el('button', 'wi-btn', 'Restablecer');
   reset.type = 'button';
@@ -67,21 +99,27 @@ export function createSettings(root: HTMLElement, host: SettingsHost): Settings 
   back.type = 'button';
   back.classList.add('back-button');
   actions.append(reset, message, back);
-  root.append(tabsBar, pagesHost, actions);
+  root.append(tabsBar, screenContext, pagesHost, actions);
 
   // ---- control builders -------------------------------------------------------------
-  const row = (label: string, control: HTMLElement, hint?: string): HTMLElement => {
+  const row = (label: string, control: HTMLElement, hint?: Hint): HTMLElement => {
     const wrapper = el('div', 'set-row');
     const text = el('div', 'set-label');
     const name = el('label', undefined, label);
     if (control.id) name.htmlFor = control.id;
     text.append(name);
-    if (hint) text.append(el('small', undefined, hint));
+    if (hint !== undefined) {
+      const description = el('small');
+      const paint = (): void => morphText(description, typeof hint === 'function' ? hint() : hint);
+      paint();
+      if (typeof hint === 'function') syncs.push(paint);
+      text.append(description);
+    }
     wrapper.append(text, control);
     return wrapper;
   };
 
-  function toggle(label: string, read: () => boolean, write: (value: boolean) => void, hint?: string): HTMLElement {
+  function toggle(label: string, read: () => boolean, write: (value: boolean) => void, hint?: Hint): HTMLElement {
     const button = el('button', 'wi-switch');
     button.type = 'button';
     button.id = uid('switch');
@@ -93,7 +131,7 @@ export function createSettings(root: HTMLElement, host: SettingsHost): Settings 
     return row(label, button, hint);
   }
 
-  function segmented<T extends string | number>(label: string, options: ReadonlyArray<{ value: T; label: string }>, read: () => T, write: (value: T) => void, hint?: string): HTMLElement {
+  function segmented<T extends string | number>(label: string, options: ReadonlyArray<{ value: T; label: string }>, read: () => T, write: (value: T) => void, hint?: Hint): HTMLElement {
     const group = el('div', 'wi-segmented');
     group.setAttribute('role', 'group');
     group.setAttribute('aria-label', label);
@@ -262,9 +300,14 @@ export function createSettings(root: HTMLElement, host: SettingsHost): Settings 
   {
     const page = makePage('comportamiento');
     page.append(
-      toggle('Ocultar hasta pasar el ratón', () => host.appearance().auto_hide, (value) => { host.preview({ auto_hide: value }); host.commit(); }, 'La isla se esconde en el borde superior y reaparece al apoyar el ratón'),
+      segmented('Abrir la isla', [{ value: 'hover' as const, label: 'Al pasar el ratón' }, { value: 'click' as const, label: 'Con un clic' }], () => host.appearance().activation, (value) => { host.preview({ activation: value }); host.commit(); syncAll(); }, () => host.appearance().activation === 'click'
+        ? 'Pulsa la cápsula o el borde para abrir. El paso del ratón no abre la isla.'
+        : 'Pasa el ratón sobre la cápsula o el borde; se aplica el retardo al abrir.'),
+      toggle('Ocultar en el borde', () => host.appearance().auto_hide, (value) => { host.preview({ auto_hide: value }); host.commit(); }, () => host.appearance().activation === 'click'
+        ? 'La cápsula se oculta en el borde superior. Haz clic en el borde para abrirla.'
+        : 'La cápsula se oculta en el borde superior. Acerca el ratón al borde para abrirla.'),
       segmented('En pantalla completa', [{ value: 'hide' as const, label: 'Ocultar' }, { value: 'strip' as const, label: 'Tira de estado' }], () => host.appearance().fullscreen, (value) => { host.preview({ fullscreen: value }); host.commit(); }, 'La tira muestra CPU, RAM, GPU y red sobre juegos en ventana sin bordes'),
-      range('Retardo al abrir', 0, 800, 20, () => prefs.openDelay(), (value) => { setPref('ui.openDelay', value); host.prefsChanged(); }, (value) => value === 0 ? 'Inmediato' : `${value} ms`),
+      range('Retardo al abrir con el ratón', 0, 800, 20, () => prefs.openDelay(), (value) => { setPref('ui.openDelay', value); host.prefsChanged(); }, (value) => value === 0 ? 'Inmediato' : `${value} ms`),
       range('Retardo al cerrar', 60, 1500, 20, () => prefs.closeDelay(), (value) => { setPref('ui.closeDelay', value); host.prefsChanged(); }, (value) => `${value} ms`),
       range('Retardo al ocultar', 200, 3000, 50, () => prefs.hideDelay(), (value) => { setPref('ui.hideDelay', value); host.prefsChanged(); }, (value) => `${(value / 1000).toFixed(1)} s`),
       segmented('Formato de hora', [{ value: 'auto' as const, label: 'Auto' }, { value: '12' as const, label: '12 h' }, { value: '24' as const, label: '24 h' }], () => prefs.hour(), (value) => { setPref('ui.hour', value); host.prefsChanged(); }),
@@ -301,6 +344,212 @@ export function createSettings(root: HTMLElement, host: SettingsHost): Settings 
       functions.append(block);
     }
   };
+  // Monitores: the inventory is native and shared; each island still edits its own profile.
+  const monitorsPage = makePage('monitores');
+  const monitorDescription = el('p', 'monitor-description');
+  monitorDescription.textContent = host.context.native
+    ? 'Activa una isla en las pantallas que elijas. Personaliza el aspecto, tamaño y comportamiento desde los ajustes de cada isla.'
+    : 'La configuración de monitores está disponible en la aplicación de Windows. Cada pantalla puede tener una isla con sus propios ajustes.';
+  const monitorToolbar = el('div', 'monitor-toolbar');
+  const monitorCount = el('span', 'monitor-count');
+  const refreshScreens = el('button', 'wi-btn', 'Actualizar');
+  refreshScreens.type = 'button';
+  const enableAll = el('button', 'wi-btn', 'Activar todas');
+  enableAll.type = 'button';
+  monitorToolbar.append(monitorCount, refreshScreens, enableAll);
+  const monitorStatusHost = el('div', 'monitor-status-host');
+  const monitorStatuses = keyedList<{ message: string; error: boolean }>(monitorStatusHost, {
+    key: () => 'notice',
+    create(status) {
+      const notice = el('p', 'monitor-notice');
+      notice.setAttribute('role', 'status');
+      notice.setAttribute('aria-live', 'polite');
+      notice.textContent = status.message;
+      notice.classList.toggle('is-error', status.error);
+      return notice;
+    },
+    update(notice, status) {
+      morphText(notice, status.message);
+      notice.classList.toggle('is-error', status.error);
+    },
+  });
+  const monitorListHost = el('div', 'monitor-list');
+  monitorListHost.setAttribute('aria-label', 'Pantallas conectadas');
+  const monitorNote = el('p', 'monitor-note');
+  monitorNote.textContent = 'Siempre debe quedar una isla activa. Los perfiles se conservan al desconectar una pantalla.';
+  monitorsPage.append(monitorDescription);
+  if (host.context.native) monitorsPage.append(monitorToolbar, monitorStatusHost, monitorListHost, monitorNote);
+
+  let monitorInventory: MonitorInfo[] = [];
+  let monitorRefreshing = false;
+  let monitorChanging = false;
+  let monitorRefreshQueued = false;
+  let monitorRequest = 0;
+  let monitorReadError = '';
+  let monitorActionError = '';
+  type MonitorBadge = { id: string; label: string };
+  const monitorRows = new WeakMap<HTMLElement, {
+    name: HTMLElement;
+    detail: HTMLElement;
+    button: HTMLButtonElement;
+    badges: KeyedList<MonitorBadge>;
+  }>();
+
+  function updateMonitorRow(card: HTMLElement, monitor: MonitorInfo): void {
+    const view = monitorRows.get(card)!;
+    const current = host.monitorContext()?.monitor_id === monitor.id;
+    const lastEnabled = monitor.enabled && !monitorInventory.some((screen) => screen.enabled && screen.id !== monitor.id);
+    morphText(view.name, monitor.name);
+    view.name.title = monitor.name;
+    morphText(view.detail, `${monitor.width} × ${monitor.height} · ${Math.round(monitor.dpi / 96 * 100)} %`);
+    card.dataset.current = String(current);
+    view.badges.sync([
+      ...(monitor.primary ? [{ id: 'primary', label: 'Principal' }] : []),
+      ...(current ? [{ id: 'current', label: 'Esta isla' }] : []),
+    ]);
+    view.button.setAttribute('aria-label', `Mostrar isla en ${monitor.name}`);
+    view.button.setAttribute('aria-checked', String(monitor.enabled));
+    view.button.disabled = monitorRefreshing || monitorChanging || lastEnabled;
+    view.button.title = lastEnabled ? 'Debe quedar al menos una isla activa' : monitor.enabled ? 'Desactivar esta isla' : 'Activar una isla en esta pantalla';
+  }
+
+  const monitorList = keyedList<MonitorInfo>(monitorListHost, {
+    key: (monitor) => monitor.id,
+    create(monitor) {
+      const card = el('div', 'monitor-card');
+      const icon = el('span', 'monitor-screen', host.context.icon('<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/>'));
+      const identity = el('div', 'monitor-identity');
+      const name = el('strong', 'monitor-name');
+      const detail = el('small', 'monitor-detail');
+      const badgesHost = el('div', 'monitor-badges');
+      const badges = keyedList<MonitorBadge>(badgesHost, {
+        key: (badge) => badge.id,
+        mode: 'grid',
+        create(badge) {
+          const chip = el('span', `monitor-badge monitor-badge-${badge.id}`);
+          chip.textContent = badge.label;
+          return chip;
+        },
+      });
+      identity.append(name, detail, badgesHost);
+      const button = el('button', 'wi-switch monitor-switch');
+      button.type = 'button';
+      button.setAttribute('role', 'switch');
+      button.addEventListener('click', () => {
+        const screen = monitorInventory.find((candidate) => candidate.id === monitor.id);
+        if (screen) void changeMonitors([screen.id], !screen.enabled);
+      });
+      card.append(icon, identity, button);
+      monitorRows.set(card, { name, detail, button, badges });
+      updateMonitorRow(card, monitor);
+      return card;
+    },
+    update: updateMonitorRow,
+  });
+
+  function paintMonitors(): void {
+    if (disposed || !host.context.native) return;
+    const enabled = monitorInventory.filter((monitor) => monitor.enabled).length;
+    const busy = monitorRefreshing || monitorChanging;
+    morphText(monitorCount, `${enabled} de ${monitorInventory.length} activas`);
+    refreshScreens.disabled = busy;
+    enableAll.disabled = busy || monitorInventory.length === 0 || enabled === monitorInventory.length;
+    monitorsPage.setAttribute('aria-busy', String(busy));
+    const error = monitorActionError || monitorReadError;
+    const status = error || (monitorChanging ? 'Aplicando cambios…'
+      : monitorRefreshing && monitorInventory.length === 0 ? 'Buscando pantallas conectadas…'
+      : !monitorRefreshing && monitorInventory.length === 0 ? 'Windows no ha detectado pantallas conectadas.' : '');
+    monitorStatuses.sync(status ? [{ message: status, error: Boolean(error) }] : []);
+    monitorList.sync(monitorInventory);
+  }
+
+  async function refreshMonitors(): Promise<void> {
+    if (disposed || !host.context.native) return;
+    if (monitorChanging || monitorRefreshing) {
+      monitorRefreshQueued = true;
+      return;
+    }
+    const request = ++monitorRequest;
+    monitorRefreshing = true;
+    monitorReadError = '';
+    paintMonitors();
+    try {
+      const inventory = await host.context.invoke<MonitorInfo[]>('get_monitors');
+      if (disposed || request !== monitorRequest) return;
+      monitorInventory = inventory;
+    } catch (error) {
+      if (!disposed && request === monitorRequest) {
+        const detail = typeof error === 'string' ? error : error instanceof Error ? error.message : '';
+        monitorReadError = `No se pudieron leer las pantallas conectadas.${detail.trim() ? ` ${detail}` : ''}`;
+      }
+    } finally {
+      if (!disposed && request === monitorRequest) {
+        monitorRefreshing = false;
+        paintMonitors();
+        if (monitorRefreshQueued) {
+          monitorRefreshQueued = false;
+          void refreshMonitors();
+        }
+      }
+    }
+  }
+
+  async function changeMonitors(ids: string[], enabled: boolean): Promise<void> {
+    if (disposed || monitorChanging || monitorRefreshing || ids.length === 0) return;
+    monitorChanging = true;
+    monitorActionError = '';
+    ++monitorRequest;
+    paintMonitors();
+    try {
+      for (const monitorId of ids) {
+        // Disabling this screen destroys its window: persist its pending preferences first.
+        await flushPrefs();
+        if (disposed) return;
+        const inventory = await host.context.invoke<MonitorInfo[]>('set_monitor_enabled', { monitorId, enabled });
+        if (disposed) return;
+        monitorInventory = inventory;
+        paintMonitors();
+      }
+    } catch (error) {
+      if (!disposed) {
+        const detail = typeof error === 'string' ? error : error instanceof Error ? error.message : '';
+        monitorActionError = `No se pudieron guardar los cambios de monitores.${detail.trim() ? ` ${detail}` : ''}`;
+        monitorRefreshQueued = true;
+      }
+    } finally {
+      if (!disposed) {
+        monitorChanging = false;
+        paintMonitors();
+        if (monitorRefreshQueued) {
+          monitorRefreshQueued = false;
+          void refreshMonitors();
+        }
+      }
+    }
+  }
+
+  refreshScreens.addEventListener('click', () => {
+    monitorActionError = '';
+    void refreshMonitors();
+  });
+  enableAll.addEventListener('click', () => {
+    void changeMonitors(monitorInventory.filter((monitor) => !monitor.enabled).map((monitor) => monitor.id), true);
+  });
+  let monitorContextId: string | undefined;
+  syncs.push(() => {
+    const id = host.monitorContext()?.monitor_id;
+    if (id === monitorContextId) return;
+    monitorContextId = id;
+    if (host.context.native) monitorList.sync(monitorInventory);
+  });
+  if (host.context.native) {
+    void host.context.listen('monitors-changed', () => { void refreshMonitors(); }).then((unlisten) => {
+      if (disposed) unlisten();
+      else unlistenMonitors = unlisten;
+    }).catch(() => {
+      if (!disposed) host.context.showError('No se pudieron recibir los cambios de monitores. Abre Monitores para actualizar la lista.');
+    });
+  }
 
   // ---- page switching (animated, interruptible) --------------------------------------
   let currentPage: SettingsPageId = 'aspecto';
@@ -326,7 +575,8 @@ export function createSettings(root: HTMLElement, host: SettingsHost): Settings 
       if (pageId === id && focus) button.focus({ preventScroll: true });
     }
     if (id === 'funciones') functionsSync();
-    reset.hidden = id === 'funciones';
+    if (id === 'monitores') void refreshMonitors();
+    reset.hidden = id === 'funciones' || id === 'monitores';
     reset.setAttribute('aria-label', id === 'aspecto' ? 'Restablecer aspecto' : id === 'tamano' ? 'Restablecer tamaño' : 'Restablecer comportamiento');
     syncAll();
     const next = pages.get(id)!;
@@ -365,9 +615,11 @@ export function createSettings(root: HTMLElement, host: SettingsHost): Settings 
       setPref('ui.speed', null);
     } else if (currentPage === 'tamano') {
       host.preview({ width: defaultAppearance.width, height: defaultAppearance.height });
-    } else {
-      host.preview({ auto_hide: defaultAppearance.auto_hide, fullscreen: defaultAppearance.fullscreen });
+    } else if (currentPage === 'comportamiento') {
+      host.preview({ auto_hide: defaultAppearance.auto_hide, activation: defaultAppearance.activation, fullscreen: defaultAppearance.fullscreen });
       for (const key of ['ui.openDelay', 'ui.closeDelay', 'ui.hideDelay', 'ui.hour', 'ui.compactDate', 'ui.startTab']) setPref(key, null);
+    } else {
+      return;
     }
     host.prefsChanged();
     host.commit();
@@ -385,6 +637,11 @@ export function createSettings(root: HTMLElement, host: SettingsHost): Settings 
     currentPage: (): SettingsPageId => currentPage,
     selectPage,
     sync: syncAll,
+    dispose(): void {
+      disposed = true;
+      unlistenMonitors?.();
+      unlistenMonitors = undefined;
+    },
     root,
   };
 }

@@ -23,7 +23,7 @@ const DONE_GRACE_MS = 800;
 const SAFETY_MS = 30_000;
 
 const icons = {
-  tab: '<path d="M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/><path d="M12 4v10M8.5 10.5 12 14l3.5-3.5"/>',
+  tab: '<path d="M3 17h18M5 17v3M19 17v3"/><rect x="5" y="4" width="4" height="13" rx="1"/><path d="M5 8h4M12 5l4-1 3 12-4 1z"/>',
   file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
   document: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',

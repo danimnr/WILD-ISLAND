@@ -2,6 +2,6 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
   "description": "Solo escucha de eventos para la isla local, sin acceso a archivos, red ni ejecución de procesos.",
-  "windows": ["main"],
+  "windows": ["island-*"],
   "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
 }

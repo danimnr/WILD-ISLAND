@@ -591,7 +591,16 @@ impl Inner {
             if let Some(views) = &views { self.emit("reminders-changed", views); }
         }
         if let Some(status) = &timer_status { self.emit("timer-state", status); }
-        for alert in &alerts { self.emit("reminder-due", alert); }
+        // Los datos se sincronizan en todas las islas; solo una presenta el aviso y reproduce sonido.
+        let target = crate::desktop::presentation_window(&self.app);
+        for alert in &alerts {
+            self.emit("reminder-due", alert);
+            if let Some(target) = &target {
+                if let Err(error) = self.app.emit_to(target, "reminder-present", alert) {
+                    eprintln!("No se pudo presentar el recordatorio: {error}");
+                }
+            }
+        }
         deadline.map(|at| Duration::from_millis((at - now).max(1) as u64))
     }
 }

@@ -1,5 +1,6 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import '@fontsource-variable/nunito';
 import '@fontsource-variable/inter';
 import '@fontsource-variable/jetbrains-mono';
@@ -23,6 +24,7 @@ const previewStorageKey = 'wild-island-preview-appearance';
 const icons = {
   more: '<circle class="filled" cx="5" cy="12" r="1.5"/><circle class="filled" cx="12" cy="12" r="1.5"/><circle class="filled" cx="19" cy="12" r="1.5"/>',
   exit: '<path d="M9 4H5v16h4m6-12 4 4-4 4m-6-4h10"/>',
+  collapse: '<path d="m6 15 6-6 6 6"/>',
   settings: '<path d="m10 3-.6 2.2-2 .9-2-.7-2 3.4 1.6 1.6v2.3L3.4 14l2 3.5 2-.6 2 .9.6 2.2h4l.6-2.2 2-.9 2 .6 2-3.5-1.6-1.3v-2.3l1.6-1.6-2-3.4-2 .7-2-.9L14 3z"/><circle cx="12" cy="11.5" r="3"/>',
 };
 function icon(inner: string, extraClass = ''): string {
@@ -42,6 +44,7 @@ app.innerHTML = `
         <header class="header">
           <nav class="tab-nav" aria-label="Secciones"></nav>
           <div class="status-chips"></div>
+          <button class="icon-button collapse-button" type="button" aria-label="Plegar isla" title="Plegar isla" hidden>${icon(icons.collapse)}</button>
           <div class="menu-anchor">
             <button class="icon-button menu-button" type="button" aria-label="Opciones de Wild Island" aria-expanded="false" aria-controls="island-menu">${icon(icons.more)}</button>
             <div class="menu" id="island-menu" data-open="false" inert>
@@ -78,12 +81,14 @@ const panels = element('.tab-panels');
 const menu = element('.menu');
 const menuButton = element<HTMLButtonElement>('.menu-button');
 const settingsButton = element<HTMLButtonElement>('.settings-button');
+const collapseButton = element<HTMLButtonElement>('.collapse-button');
 const quitButton = element<HTMLButtonElement>('.quit-button');
 const notice = element('.notice');
 const hotzone = element('.hotzone');
 const settingsRoot = element('.settings');
 const startupError = element('.startup-error');
 const native = isTauri();
+const eventTarget = native ? { target: getCurrentWebviewWindow().label } : undefined;
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 let snapshot: Snapshot = { media: null, battery: null };
@@ -101,6 +106,7 @@ let disposed = false;
 let ignoreFocus = false;
 let keyboardNavigation = false;
 let appearance: Appearance = { ...defaultAppearance };
+let windowContext: { monitor_id: string; monitor_name: string } | null = null;
 let persistedAppearance: Appearance = { ...defaultAppearance };
 let appearanceRevision = 0;
 let appearanceCommitRevision = 0;
@@ -127,6 +133,7 @@ const unlisteners: UnlistenFn[] = [];
 
 const motionOff = (): boolean => reducedMotion.matches || prefs.speed() === 0;
 const autoHideOn = (): boolean => persistedAppearance.auto_hide && !stripActive;
+const opensOnHover = (): boolean => persistedAppearance.activation === 'hover';
 
 let noticeTimer: number | undefined;
 function showError(message: string): void {
@@ -203,6 +210,9 @@ function applyTheme(value: Appearance): void {
 function applyAppearance(value: Appearance): void {
   appearance = { ...value };
   applyTheme(value);
+  collapseButton.hidden = persistedAppearance.activation !== 'click';
+  clearTimeout(openTimer);
+  if (!opensOnHover()) clearTimeout(collapseTimer);
   settings?.sync();
   syncBlurSampling();
 }
@@ -235,6 +245,7 @@ function previewAppearance(): Appearance {
         font: isFontId(fields.font) ? fields.font : defaultAppearance.font,
         auto_hide: typeof fields.auto_hide === 'boolean' ? fields.auto_hide : defaultAppearance.auto_hide,
         fullscreen: fields.fullscreen === 'strip' ? 'strip' : 'hide',
+        activation: fields.activation === 'click' ? 'click' : 'hover',
       };
     }
   } catch { /* preview storage unavailable */ }
@@ -546,8 +557,27 @@ async function settleSurface(value: boolean, revision: number): Promise<void> {
   }
 }
 
+async function revealCompact(): Promise<void> {
+  if (!ready || !hiddenMode || stripActive || desiredExpanded) return;
+  const revision = ++surfaceRevision;
+  finishMotion?.();
+  try {
+    const accepted = await requestRegion('transition', revision);
+    if (disposed || revision !== surfaceRevision || !accepted) return;
+    if (!motionOff()) await paintBarrier();
+    if (disposed || revision !== surfaceRevision) return;
+    island.classList.remove('native-collapsed');
+    hiddenMode = false;
+    setHiddenAttribute(false);
+    waitForSurfaceMotion(revision, () => void settleSurface(false, revision));
+  } catch {
+    if (!disposed && revision === surfaceRevision) showError('No se pudo revelar la isla.');
+  }
+}
+
 function scheduleCollapse(): void {
   clearTimeout(collapseTimer);
+  if (!opensOnHover()) return;
   collapseTimer = window.setTimeout(() => {
     if (!pointerInside && rangeInteraction === undefined && popupInteraction === undefined && holds.size === 0
       && !(keyboardNavigation && island.contains(document.activeElement))) void setExpanded(false);
@@ -684,6 +714,10 @@ function pointerEntered(): void {
   clearTimeout(collapseTimer);
   clearTimeout(hideTimer);
   clearTimeout(openTimer);
+  if (!opensOnHover()) {
+    if (hiddenMode) void revealCompact();
+    return;
+  }
   const delay = prefs.openDelay();
   if (delay === 0 || expanded) void setExpanded(true);
   else openTimer = window.setTimeout(() => { if (pointerInside) void setExpanded(true); }, delay);
@@ -698,9 +732,16 @@ island.addEventListener('pointerenter', pointerEntered);
 island.addEventListener('pointerleave', pointerLeft);
 hotzone.addEventListener('pointerenter', pointerEntered);
 hotzone.addEventListener('pointerleave', pointerLeft);
+hotzone.addEventListener('click', () => void setExpanded(true));
+collapseButton.addEventListener('click', () => {
+  holds.clear();
+  focusAfterCollapse = true;
+  void setExpanded(false);
+});
 island.addEventListener('focusin', (event) => {
   clearTimeout(collapseTimer);
   if (ignoreFocus) return;
+  if (!opensOnHover() && !keyboardNavigation && !expanded) return;
   if (event.target === compact && keyboardNavigation) focusAfterExpansion = menuButton;
   void setExpanded(true);
   if (expanded && focusAfterExpansion) {
@@ -815,7 +856,8 @@ const context: TabContext = {
     native ? invoke<T>(command, args) : Promise.reject(new Error('Disponible solo en la aplicación de Windows.')),
   listen: async <T>(event: string, handler: (payload: T) => void): Promise<() => void> => {
     if (!native) return () => undefined;
-    const unlisten = await listen<T>(event, (message) => { if (!disposed) handler(message.payload); });
+    // An unscoped Tauri listener receives events addressed to other windows too.
+    const unlisten = await listen<T>(event, (message) => { if (!disposed) handler(message.payload); }, eventTarget);
     unlisteners.push(unlisten);
     return unlisten;
   },
@@ -853,6 +895,7 @@ tabs.register(featureModules);
 
 settings = createSettings(settingsRoot, {
   appearance: () => appearance,
+  monitorContext: () => windowContext,
   preview: (patch) => {
     appearanceRevision += 1;
     applyAppearance({ ...appearance, ...patch });
@@ -916,18 +959,18 @@ async function connect(): Promise<void> {
         revision += 1;
         snapshot = event.payload;
         notifySnapshot();
-      }),
+      }, eventTarget),
       await listen<string>('backend-error', (event) => {
         if (disposed) return;
         errorRevision += 1;
         showError(event.payload);
-      }),
+      }, eventTarget),
       await listen('island-collapsed', () => {
         if (!disposed) snapCompact();
-      }),
+      }, eventTarget),
       await listen<boolean>('island-strip', (event) => {
         if (!disposed) void setStrip(event.payload);
-      }),
+      }, eventTarget),
     );
     const beforeFetch = revision;
     const beforeErrorFetch = errorRevision;
@@ -954,6 +997,7 @@ async function connect(): Promise<void> {
 
 window.addEventListener('pagehide', () => {
   disposed = true;
+  settings?.dispose();
   for (const unlisten of unlisteners) unlisten();
   clearTimeout(clockTimer);
   clearTimeout(collapseTimer);
@@ -967,6 +1011,11 @@ window.addEventListener('pagehide', () => {
 
 async function boot(): Promise<void> {
   try {
+    if (native) {
+      windowContext = await invoke<{ monitor_id: string; monitor_name: string }>('get_window_context');
+      document.title = `Wild Island · ${windowContext.monitor_name}`;
+      island.setAttribute('aria-label', `Wild Island · ${windowContext.monitor_name}`);
+    }
     await hydratePrefs();
   } catch {
     showError('No se pudieron cargar las preferencias.');

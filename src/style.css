@@ -171,14 +171,18 @@ html[data-motion='off'] *, html[data-motion='off'] *::before, html[data-motion='
 .island[data-settings='true'] .tab-panels { opacity: 0; transform: translateY(-6px) scale(.985); pointer-events: none; }
 
 /* ---- Settings ---- */
-.settings { position: absolute; left: 20px; right: 20px; top: 52px; height: 212px; display: flex; flex-direction: column; gap: 8px; opacity: 0; visibility: hidden; transform: translateY(10px) scale(.985); pointer-events: none; transition: opacity var(--t-base) var(--ease-out), transform var(--t-base) var(--ease-out), visibility 0s linear var(--t-base); }
+.settings { position: absolute; left: 20px; right: 20px; top: 52px; height: 212px; display: flex; flex-direction: column; gap: 6px; opacity: 0; visibility: hidden; transform: translateY(10px) scale(.985); pointer-events: none; transition: opacity var(--t-base) var(--ease-out), transform var(--t-base) var(--ease-out), visibility 0s linear var(--t-base); }
 .island[data-settings='true'] .settings { opacity: 1; visibility: visible; transform: none; pointer-events: auto; transition-delay: 0s; }
-.settings-tabs { display: flex; flex: 0 0 auto; gap: 2px; width: max-content; padding: 2px; border: 1px solid var(--subtle-border); border-radius: 11px; }
-.settings-tab { padding: 3px 11px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-size: 11px; font-weight: 700; line-height: 18px; transition: background var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out); }
+.settings-tabs { display: flex; flex: 0 0 auto; gap: 2px; width: 100%; padding: 2px; border: 1px solid var(--subtle-border); border-radius: 11px; }
+.settings-tab { flex: 1 1 auto; min-width: 0; padding: 3px 5px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-size: 10px; font-weight: 700; line-height: 18px; white-space: nowrap; transition: background var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out); }
 .settings-tab[aria-selected='true'] { background: var(--hover); color: var(--foreground); }
 .settings-tab:hover { color: var(--foreground); }
+.settings-context { display: grid; flex: 0 0 auto; min-width: 0; gap: 1px; padding: 0 2px; line-height: 1.25; }
+.settings-context strong { overflow: hidden; color: var(--foreground); font-size: 11px; font-weight: 750; text-overflow: ellipsis; white-space: nowrap; }
+.settings-context small { color: var(--muted); font-size: 9px; font-weight: 500; }
 .settings-pages { position: relative; flex: 1 1 auto; min-height: 0; }
 .settings-page { position: absolute; inset: 0; padding-right: 6px; }
+.settings-page .wi-segmented { flex: 0 0 auto; }
 .set-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; }
 .set-label { min-width: 0; }
 .set-label label { font-size: 12px; font-weight: 700; }
@@ -214,6 +218,28 @@ html[data-motion='off'] *, html[data-motion='off'] *::before, html[data-motion='
 .size-preview-track { display: flex; justify-content: center; width: 100%; height: 30px; margin-top: 8px; overflow: hidden; border: 1px solid var(--subtle-border); border-radius: 8px; background: var(--control-surface); }
 .size-preview { position: relative; width: calc(var(--compact-width) * .25); height: calc(var(--compact-height) * .25); transition: width var(--t-base) var(--ease-out), height var(--t-base) var(--ease-out); }
 .size-preview-surface { position: absolute; inset: 0 3px; border-radius: 0 0 5.5px 5.5px; background: var(--solid-surface); border: 1px solid var(--border); border-top: 0; }
+.monitor-description { margin: 0 0 6px; color: var(--muted); font-size: 10px; font-weight: 500; line-height: 1.4; }
+.monitor-toolbar { display: flex; align-items: center; gap: 5px; margin-bottom: 6px; }
+.monitor-count { flex: 1 1 auto; min-width: 0; color: var(--muted); font-size: 10px; font-weight: 700; }
+.monitor-toolbar .wi-btn { height: 24px; padding: 0 8px; font-size: 10px; }
+.monitor-toolbar .wi-btn:last-child { color: var(--accent); }
+.monitor-notice { margin: 0 0 6px; padding: 7px 8px; border: 1px solid var(--subtle-border); border-radius: 9px; background: var(--control-surface); color: var(--muted); font-size: 10px; line-height: 1.35; }
+.monitor-notice.is-error { color: var(--error); }
+.monitor-card { display: flex; align-items: center; gap: 9px; min-height: 62px; margin-bottom: 6px; padding: 7px 9px; border: 1px solid var(--subtle-border); border-radius: 11px; background: var(--control-surface); transition: border-color var(--t-fast) var(--ease-out), background var(--t-fast) var(--ease-out); }
+.monitor-card[data-current='true'] { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+.monitor-screen { flex: 0 0 auto; color: var(--muted); }
+.monitor-screen .icon { width: 24px; height: 24px; }
+.monitor-card[data-current='true'] .monitor-screen { color: var(--accent); }
+.monitor-identity { display: grid; flex: 1 1 auto; min-width: 0; gap: 3px; }
+.monitor-name { overflow: hidden; font-size: 11px; font-weight: 750; line-height: 1.2; text-overflow: ellipsis; white-space: nowrap; }
+.monitor-detail { color: var(--muted); font-size: 9px; line-height: 1.2; }
+.monitor-badges { display: flex; flex-wrap: wrap; gap: 4px; }
+.monitor-badges:empty { display: none; }
+.monitor-badge { padding: 0 5px; border-radius: 5px; background: var(--hover); color: var(--muted); font-size: 8px; font-weight: 750; line-height: 14px; white-space: nowrap; }
+.monitor-badge-current { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
+.monitor-switch { transition: opacity var(--t-fast) var(--ease-out), background var(--t-base) var(--ease-out), border-color var(--t-base) var(--ease-out); }
+.monitor-switch:disabled { opacity: .5; }
+.monitor-note { margin: 7px 0 3px; color: var(--muted); font-size: 9px; font-weight: 500; line-height: 1.4; }
 .settings-actions { display: flex; flex: 0 0 28px; align-items: center; gap: 8px; }
 .settings-message { flex: 1 1 auto; margin: 0; min-width: 0; overflow: hidden; color: var(--muted); font-size: 10px; font-weight: 600; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
 .settings-message.is-error { color: var(--error); }

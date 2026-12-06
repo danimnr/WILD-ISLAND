@@ -1,5 +1,5 @@
-// UI preferences: an in-memory cache hydrated once at startup from the native prefs.json
-// (browser preview: localStorage). Writes are debounced per key. Values are untrusted JSON:
+// UI preferences: a per-monitor cache hydrated once from native monitor-prefs.json
+// (browser preview: localStorage). Writes are debounced per key and saved in order. Values are untrusted JSON:
 // every reader validates its own keys.
 import { invoke, isTauri } from '@tauri-apps/api/core';
 
@@ -8,6 +8,8 @@ const storageKey = 'wild-island-preview-prefs';
 const cache: Record<string, unknown> = {};
 const pending = new Map<string, number>();
 const listeners = new Set<(key: string) => void>();
+const inFlight = new Set<Promise<void>>();
+let saveQueue: Promise<void> = Promise.resolve();
 let failure: ((message: string) => void) | undefined;
 
 export async function hydratePrefs(): Promise<void> {
@@ -36,13 +38,36 @@ export function setPref(key: string, value: unknown): void {
   clearTimeout(pending.get(key));
   pending.set(key, window.setTimeout(() => {
     pending.delete(key);
-    if (native) {
-      invoke('set_pref', { key, value: cache[key] ?? null })
-        .catch((error: unknown) => failure?.(typeof error === 'string' ? error : 'No se pudo guardar la preferencia.'));
-    } else {
-      try { localStorage.setItem(storageKey, JSON.stringify(cache)); } catch { /* ignore */ }
-    }
+    void persistKey(key).catch(() => undefined);
   }, 350));
+}
+
+function persistKey(key: string): Promise<void> {
+  const value = cache[key] ?? null;
+  const task = saveQueue.catch(() => undefined).then(() => native
+    ? invoke<void>('set_pref', { key, value })
+    : Promise.resolve().then(() => localStorage.setItem(storageKey, JSON.stringify(cache))));
+  saveQueue = task;
+  inFlight.add(task);
+  void task.then(
+    () => inFlight.delete(task),
+    (error: unknown) => {
+      inFlight.delete(task);
+      failure?.(typeof error === 'string' ? error : 'No se pudo guardar la preferencia.');
+    },
+  );
+  return task;
+}
+
+/** Commit debounced values before disabling the current monitor's window. */
+export async function flushPrefs(): Promise<void> {
+  const writes = [...inFlight];
+  for (const [key, timer] of pending) {
+    clearTimeout(timer);
+    writes.push(persistKey(key));
+  }
+  pending.clear();
+  await Promise.all(writes);
 }
 
 /** Subscribe to preference changes (any key). Returns unsubscribe. */

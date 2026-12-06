@@ -1,5 +1,4 @@
-/* Quick controls tab. Prefix: ct-. Shared primitives come from ui.css. Panel budget ~208 px:
-   2 slider tiles (44) + toggle row (40) + power tile (58) + 3 gaps (6) = 204. */
+/* Quick controls tab. Prefix: ct-. Additional display sliders use the existing scroll area. */
 
 .ct-root { gap: 6px; }
 .ct-root > * { flex: 0 0 auto; }
@@ -46,6 +45,15 @@
 
 /* Brightness glyph: the rays grow with the level. */
 .ct-rays { transform-box: fill-box; transform-origin: center; opacity: calc(.35 + var(--lv, .5) * .65); transform: scale(calc(.82 + var(--lv, .5) * .18)); transition: opacity var(--t-fast) var(--ease-out), transform var(--t-fast) var(--ease-out); }
+
+.ct-brightness-list { display: flex; flex-direction: column; gap: 6px; }
+.ct-brightness-status { margin: 0; padding: 8px 12px; font-size: 11px; }
+.wi-tile.ct-monitor-brightness { min-height: 58px; }
+.ct-monitor-brightness .ct-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; height: auto; gap: 0 7px; }
+.ct-monitor-brightness .ct-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ct-monitor-brightness .ct-sub { grid-column: 1; grid-row: 2; }
+.ct-monitor-brightness .ct-value { grid-column: 2; grid-row: 1 / 3; align-self: center; }
+.ct-monitor-brightness[data-error='true'] .ct-sub { color: var(--foreground); }
 
 /* ---- Wi-Fi / Bluetooth tiles ---- */
 .ct-toggles { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
