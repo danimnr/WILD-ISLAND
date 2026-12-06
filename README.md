@@ -100,3 +100,7 @@ Probado en Windows 11 con dos monitores 2560×1440 al 100 % de escala. Sin verif
 - [CONTINUIDAD.md](CONTINUIDAD.md): decisiones, contratos, incidencias y resultados de verificación. Léelo antes de modificar el proyecto.
 - [PLAN-MULTIMONITOR.md](PLAN-MULTIMONITOR.md): diseño y contratos del soporte multimonitor.
 - `package-lock.json` y `src-tauri/Cargo.lock` fijan las dependencias resueltas; deben conservarse.
+
+## Licencia
+
+Copyright © 2026 danimnr. Wild Island es software libre bajo la licencia [GNU GPL v3](LICENSE). Puedes usarlo, estudiarlo y modificarlo, pero si distribuyes el programa o una versión modificada debes hacerlo bajo la misma licencia, con el código fuente disponible y manteniendo el aviso de autoría. No se permite convertirlo en software cerrado.
