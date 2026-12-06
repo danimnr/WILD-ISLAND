@@ -1,6 +1,6 @@
 [package]
 name = "wild-island"
-version = "0.1.0"
+version = "0.1.1"
 description = "Isla multimedia personal para Windows 11"
 authors = ["Wild Island"]
 edition = "2021"

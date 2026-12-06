@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/logo-neon.png" alt="Wild Island" width="140" style="border-radius: 28px" />
+<img src="assets/logo-island.png" alt="Wild Island" width="140" />
 
 # Wild Island
 
@@ -40,7 +40,7 @@ Inspirada visualmente en Bloom e implementada desde cero. No sustituye ni modifi
 
 ### Instalador
 
-Descarga `Wild-Island_0.1.0_x64.msi` desde la página de [**Releases**](https://github.com/danimnr/WILD-ISLAND/releases) y ábrelo. El instalador no configura el inicio automático con Windows.
+Descarga `Wild-Island_0.1.1_x64.msi` desde la página de [**Releases**](https://github.com/danimnr/WILD-ISLAND/releases) y ábrelo. Si ya tenías una versión anterior instalada, el instalador la actualiza. El instalador no configura el inicio automático con Windows.
 
 > El instalador no está firmado digitalmente. Windows puede mostrar una advertencia de SmartScreen o de reputación, lo que no equivale por sí solo a un diagnóstico de seguridad. Mantén una sola instancia abierta.
 
