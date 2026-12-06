@@ -1,58 +1,189 @@
-use std::{ffi::c_void, mem::size_of, sync::OnceLock};
+use std::mem::size_of;
 use windows::{
-    core::{s, w, Error as WinError, HRESULT, Result as WinResult},
+    core::{Error as WinError, HRESULT, Interface, Result as WinResult},
+    Foundation::Numerics::{Vector2, Vector3},
+    System::{DispatcherQueue, DispatcherQueueController},
+    UI::Composition::{
+        Desktop::DesktopWindowTarget, CompositionRoundedRectangleGeometry, Compositor,
+        ContainerVisual, SpriteVisual, Visual,
+    },
     Win32::{
         Foundation::{BOOL, HWND},
-        Graphics::Gdi::{
-            CombineRgn, CreateEllipticRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject,
-            SetWindowRgn, HRGN, RGN_COMBINE_MODE, RGN_DIFF, RGN_ERROR, RGN_OR,
+        Graphics::{
+            Dwm::{DwmSetWindowAttribute, DWMWA_USE_HOSTBACKDROPBRUSH},
+            Gdi::{
+                CombineRgn, CreateEllipticRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject,
+                SetWindowRgn, HRGN, RGN_COMBINE_MODE, RGN_DIFF, RGN_ERROR, RGN_OR,
+            },
         },
-        System::LibraryLoader::{GetModuleHandleW, GetProcAddress},
+        System::WinRT::{
+            Composition::ICompositorDesktopInterop, CreateDispatcherQueueController,
+            DispatcherQueueOptions, DQTAT_COM_NONE, DQTYPE_THREAD_CURRENT,
+        },
     },
 };
 
-// The accent ABI is also used by window-vibrancy 0.8.1. Unlike that helper,
-// check the BOOL result: an unavailable/failed native effect is not CSS blur.
-#[repr(C)]
-struct AccentPolicy {
-    state: u32,
-    flags: u32,
-    gradient_color: u32,
-    animation_id: u32,
-}
+struct DispatcherLifetime(Option<DispatcherQueueController>);
 
-#[repr(C)]
-struct CompositionAttributeData {
-    attribute: u32,
-    data: *mut c_void,
-    size: usize,
-}
-
-type SetCompositionAttribute = unsafe extern "system" fn(HWND, *mut CompositionAttributeData) -> BOOL;
-// Keep the declared Rust 1.77 MSRV; LazyLock requires Rust 1.80.
-static SET_COMPOSITION_ATTRIBUTE: OnceLock<Option<SetCompositionAttribute>> = OnceLock::new();
-
-pub fn set_enabled(hwnd: HWND, enabled: bool) -> Result<(), String> {
-    let function = SET_COMPOSITION_ATTRIBUTE.get_or_init(|| unsafe {
-        let module = GetModuleHandleW(w!("user32.dll")).ok()?;
-        let address = GetProcAddress(module, s!("SetWindowCompositionAttribute"))?;
-        Some(std::mem::transmute::<unsafe extern "system" fn() -> isize, SetCompositionAttribute>(address))
-    }).ok_or_else(|| "El desenfoque nativo no está disponible en esta versión de Windows.".to_string())?;
-    let mut policy = AccentPolicy {
-        state: if enabled { 3 } else { 0 }, // ACCENT_ENABLE_BLURBEHIND / ACCENT_DISABLED
-        flags: 2,
-        gradient_color: 0,
-        animation_id: 0,
-    };
-    let mut data = CompositionAttributeData {
-        attribute: 19, // WCA_ACCENT_POLICY
-        data: (&mut policy as *mut AccentPolicy).cast(),
-        size: size_of::<AccentPolicy>(),
-    };
-    if !unsafe { function(hwnd, &mut data) }.as_bool() {
-        return Err("Windows no pudo cambiar el desenfoque nativo de la isla.".into());
+impl Drop for DispatcherLifetime {
+    fn drop(&mut self) {
+        if let Some(controller) = &self.0 {
+            // Only shut down queues we created, never Tauri's existing queue.
+            let _ = controller.ShutdownQueueAsync();
+        }
     }
-    Ok(())
+}
+
+struct ShoulderStrip {
+    left: SpriteVisual,
+    right: SpriteVisual,
+    inset: f32,
+}
+
+/// Created on the HWND's UI thread; its WinRT members are agile (and the
+/// generated bindings implement Send + Sync). Mutations may run on the
+/// desktop worker after that thread initializes WinRT.
+pub struct Backdrop {
+    target: DesktopWindowTarget,
+    root: ContainerVisual,
+    body: SpriteVisual,
+    body_geometry: CompositionRoundedRectangleGeometry,
+    shoulders: Vec<ShoulderStrip>,
+    compositor: Compositor,
+    _dispatcher: DispatcherLifetime,
+}
+
+impl Backdrop {
+    pub fn new(hwnd: HWND) -> Result<Self, String> {
+        Self::create(hwnd)
+            .map_err(|error| format!("Windows no pudo crear el desenfoque de escritorio de la isla: {error}"))
+    }
+
+    fn create(hwnd: HWND) -> WinResult<Self> {
+        // A desktop compositor needs a DispatcherQueue on its creating thread.
+        // CURRENT uses the existing UI apartment; it must not reinitialize COM.
+        let dispatcher = DispatcherLifetime(if DispatcherQueue::GetForCurrentThread().is_ok() {
+            None
+        } else {
+            Some(unsafe {
+                CreateDispatcherQueueController(DispatcherQueueOptions {
+                    dwSize: size_of::<DispatcherQueueOptions>() as u32,
+                    threadType: DQTYPE_THREAD_CURRENT,
+                    apartmentType: DQTAT_COM_NONE,
+                })?
+            })
+        });
+        let compositor = Compositor::new()?;
+        let interop: ICompositorDesktopInterop = compositor.cast()?;
+        // false puts the composition tree below child HWNDs (the WebView).
+        let target = unsafe { interop.CreateDesktopWindowTarget(hwnd, false)? };
+        let root = compositor.CreateContainerVisual()?;
+        root.SetClip(&compositor.CreateInsetClip()?)?;
+        let children = root.Children()?;
+        let brush = compositor.CreateHostBackdropBrush()?;
+        let body = compositor.CreateSpriteVisual()?;
+        body.SetBrush(&brush)?;
+        let body_geometry = compositor.CreateRoundedRectangleGeometry()?;
+        body.SetClip(&compositor.CreateGeometricClipWithGeometry(&body_geometry)?)?;
+        children.InsertAtTop(&body)?;
+
+        // Allocate the shoulder visuals only once. Each one-DIP strip stays
+        // inside the circle difference, so it cannot blur an exterior gutter.
+        let mut shoulders = Vec::with_capacity(12);
+        for row in 0..12 {
+            let left = compositor.CreateSpriteVisual()?;
+            let right = compositor.CreateSpriteVisual()?;
+            left.SetBrush(&brush)?;
+            right.SetBrush(&brush)?;
+            children.InsertAtTop(&left)?;
+            children.InsertAtTop(&right)?;
+            let distance = 11.0 - row as f32;
+            shoulders.push(ShoulderStrip {
+                left,
+                right,
+                inset: (144.0 - distance * distance).sqrt(),
+            });
+        }
+
+        // This authorizes sampling desktop pixels; it does not install an
+        // HWND-wide acrylic/system backdrop. Only the clipped sprites draw.
+        let enabled = BOOL(1);
+        unsafe {
+            DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_USE_HOSTBACKDROPBRUSH,
+                (&enabled as *const BOOL).cast(),
+                size_of::<BOOL>() as u32,
+            )?;
+        }
+        // The target starts without a root: enabling is an explicit operation.
+        Ok(Self {
+            target, root, body, body_geometry, shoulders, compositor,
+            _dispatcher: dispatcher,
+        })
+    }
+
+    pub fn set_enabled(&self, enabled: bool) -> Result<(), String> {
+        // Detaching the tree actually removes the host-backdrop visuals from
+        // composition; opacity zero alone would leave the brush attached.
+        let result = if enabled {
+            self.target.SetRoot(&self.root)
+        } else {
+            self.target.SetRoot(None::<&Visual>)
+        };
+        result.map_err(|error| format!("Windows no pudo cambiar el desenfoque de escritorio de la isla: {error}"))
+    }
+
+    pub fn set_bounds(&self, dpi: u32, width: f64, height: f64, radius: f64) -> Result<(), String> {
+        self.update_bounds(dpi, width, height, radius)
+            .map_err(|error| format!("Windows no pudo ajustar la silueta del desenfoque de la isla: {error}"))
+    }
+
+    fn update_bounds(&self, dpi: u32, width: f64, height: f64, radius: f64) -> WinResult<()> {
+        // DesktopWindowTarget uses physical pixels, not WebView CSS pixels.
+        let scale = dpi as f32 / 96.0;
+        let width = width as f32;
+        let height = height as f32;
+        let radius = radius as f32;
+        let origin = (600.0 - width) / 2.0;
+        self.root.SetSize(Vector2 { X: 600.0 * scale, Y: 320.0 * scale })?;
+        let body_size = Vector2 {
+            X: (width - 24.0) * scale,
+            Y: (height + radius) * scale,
+        };
+        // Move the upper round corners above the canvas. The root's inset
+        // clip cuts y < 0, leaving square upper and rounded lower corners.
+        self.body.SetOffset(Vector3 {
+            X: (origin + 12.0) * scale, Y: -radius * scale, Z: 0.0,
+        })?;
+        self.body.SetSize(body_size)?;
+        self.body_geometry.SetSize(body_size)?;
+        self.body_geometry.SetCornerRadius(Vector2 {
+            X: radius * scale, Y: radius * scale,
+        })?;
+        for (row, strip) in self.shoulders.iter().enumerate() {
+            let size = Vector2 { X: (12.0 - strip.inset) * scale, Y: scale };
+            let y = row as f32 * scale;
+            strip.left.SetOffset(Vector3 {
+                X: (origin + strip.inset) * scale, Y: y, Z: 0.0,
+            })?;
+            strip.right.SetOffset(Vector3 {
+                X: (origin + width - 12.0) * scale, Y: y, Z: 0.0,
+            })?;
+            strip.left.SetSize(size)?;
+            strip.right.SetSize(size)?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Backdrop {
+    fn drop(&mut self) {
+        let _ = self.target.SetRoot(None::<&Visual>);
+        let _ = self.target.Close();
+        let _ = self.compositor.Close();
+        // The dispatcher lifetime is dropped last, after composition objects.
+    }
 }
 
 struct Region(HRGN);

@@ -35,13 +35,15 @@ pub struct Appearance {
     /// Hide the capsule entirely until the pointer rests on the top-edge hot zone.
     pub auto_hide: bool,
     pub fullscreen: FullscreenMode,
+    /// Windows display number (`\\.\DISPLAYn`) hosting the island; 0 = primary monitor.
+    pub monitor: u32,
 }
 
 impl Default for Appearance {
     fn default() -> Self {
         Self {
             width: 380, height: 42, color: 0, blur: false, font: FontId::Nunito,
-            auto_hide: false, fullscreen: FullscreenMode::Hide,
+            auto_hide: false, fullscreen: FullscreenMode::Hide, monitor: 0,
         }
     }
 }

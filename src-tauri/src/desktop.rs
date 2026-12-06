@@ -5,13 +5,16 @@ use tokio::sync::oneshot;
 use windows::{
     core::{Error as WinError, Result as WinResult, HRESULT},
     Win32::{
-        Foundation::{GetLastError, SetLastError, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM, ERROR_SUCCESS},
+        Foundation::{GetLastError, SetLastError, BOOL, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM, ERROR_SUCCESS},
         Graphics::{
             Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS},
-            Gdi::{CreateRectRgn, DeleteObject, GetMonitorInfoW, MonitorFromPoint, SetWindowRgn,
-                MONITORINFO, MONITOR_DEFAULTTOPRIMARY},
+            Gdi::{CreateRectRgn, DeleteObject, EnumDisplayMonitors, GetMonitorInfoW, MonitorFromPoint, SetWindowRgn,
+                HDC, HMONITOR, MONITORINFO, MONITORINFOEXW, MONITOR_DEFAULTTOPRIMARY},
         },
-        System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS},
+        System::{
+            Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS},
+            WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED},
+        },
         UI::{
             HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
@@ -21,7 +24,7 @@ use windows::{
                 SetWindowPos, ShowWindow, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, SW_HIDE,
                 SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
                 SWP_NOSIZE, SWP_SHOWWINDOW, WS_CAPTION, WS_THICKFRAME, WS_EX_CLIENTEDGE,
-                WS_EX_WINDOWEDGE, WM_NCACTIVATE, WM_NCDESTROY, WM_NCPAINT,
+                WS_EX_WINDOWEDGE, WM_NCACTIVATE, WM_NCDESTROY, WM_NCPAINT, MONITORINFOF_PRIMARY,
             },
         },
     },
@@ -75,6 +78,7 @@ pub enum Request {
 
 pub struct Desktop {
     hwnd: usize,
+    backdrop: blur::Backdrop,
     requests: mpsc::Sender<Request>,
     appearance: Mutex<Appearance>,
     appearance_path: PathBuf,
@@ -90,7 +94,7 @@ struct Layout {
     strip: bool,
     primary: Option<Primary>,
     bounds: BlurBounds,
-    /// Whether native acrylic is currently enabled on the HWND.
+    /// Whether the composition backdrop is currently enabled.
     blur_on: bool,
 }
 
@@ -129,13 +133,11 @@ impl Desktop {
         if !unsafe { SetWindowSubclass(window, Some(borderless_proc), BORDERLESS_SUBCLASS_ID, 0) }.as_bool() {
             return Err(std::io::Error::other("No se pudo configurar la ventana sin marco nativo."));
         }
-        // The window remains hidden until the worker installs its initial region.
-        // Reject unavailable saved blur rather than showing a fake CSS fallback.
-        if appearance.blur {
-            blur::set_enabled(window, true).map_err(std::io::Error::other)?;
-        }
+        // Composition must be created on the HWND-owning UI thread. Keep it
+        // disabled until the worker installs both the visual and input silhouettes.
+        let backdrop = blur::Backdrop::new(window).map_err(std::io::Error::other)?;
         let (requests, receiver) = mpsc::channel();
-        Ok((Self { hwnd, requests, appearance: Mutex::new(appearance), appearance_path, strip: AtomicBool::new(false) }, receiver))
+        Ok((Self { hwnd, backdrop, requests, appearance: Mutex::new(appearance), appearance_path, strip: AtomicBool::new(false) }, receiver))
     }
 
     fn handle(&self) -> HWND { HWND(self.hwnd as *mut std::ffi::c_void) }
@@ -202,7 +204,7 @@ impl Desktop {
     }
 
     fn sync_primary(&self, layout: &mut Layout) -> WinResult<Primary> {
-        let current = primary()?;
+        let current = target(self.appearance().monitor)?;
         if layout.primary != Some(current) {
             self.place(current, layout)?;
             layout.primary = Some(current);
@@ -210,19 +212,21 @@ impl Desktop {
         Ok(current)
     }
 
-    /// Install the window region for `mode`. Native blur is turned off BEFORE a region
-    /// shrinks to the hot zone and turned on only AFTER its silhouette is installed, so
-    /// acrylic never fills a rectangular gutter or the invisible hot zone.
+    /// Install the composition silhouette and input region for `mode`. Disable
+    /// the backdrop before shrinking to the hot zone and enable it only after
+    /// both silhouettes are installed.
     fn surface(&self, primary: Primary, mode: SurfaceMode, appearance: Appearance, bounds: BlurBounds, blur_on: &mut bool) -> Result<(), String> {
         let want = appearance.blur && mode != SurfaceMode::Hidden;
         if *blur_on && !want {
-            blur::set_enabled(self.handle(), false)?;
+            self.backdrop.set_enabled(false)?;
             *blur_on = false;
         }
+        let visual_bounds = if mode == SurfaceMode::Transition { bounds } else { BlurBounds::settled(mode, appearance) };
+        self.backdrop.set_bounds(primary.dpi, visual_bounds.width, visual_bounds.height, visual_bounds.radius)?;
         self.clip(primary, mode, appearance, bounds, want)
             .map_err(|error| format!("No se pudo cambiar la región de la isla: {error}"))?;
         if !*blur_on && want {
-            blur::set_enabled(self.handle(), true)?;
+            self.backdrop.set_enabled(true)?;
             *blur_on = true;
         }
         Ok(())
@@ -317,8 +321,7 @@ impl Desktop {
                     bounds.validate().and_then(|bounds| {
                         let current = self.sync_primary(layout)
                             .map_err(|error| format!("No se pudo actualizar el monitor: {error}"))?;
-                        self.clip(current, layout.mode, self.appearance(), bounds, true)
-                            .map_err(|error| format!("No se pudo actualizar la silueta del desenfoque: {error}"))?;
+                        self.surface(current, layout.mode, self.appearance(), bounds, &mut layout.blur_on)?;
                         layout.bounds = bounds;
                         Ok(true)
                     })
@@ -351,13 +354,70 @@ impl Desktop {
         if layout.mode != SurfaceMode::Transition {
             layout.bounds = BlurBounds::settled(layout.mode, appearance);
         }
+        if previous.monitor != appearance.monitor {
+            self.sync_primary(layout).map_err(|error| format!("No se pudo mover la isla al monitor elegido: {error}"))?;
+        }
         Ok(appearance)
     }
 }
 
-fn primary() -> WinResult<Primary> {
+/// A connected display as offered to the user. `id` is the Windows display number
+/// (`\\.\DISPLAYn`); 0 in settings means "the primary monitor, whichever it is".
+#[derive(Clone, serde::Serialize)]
+pub struct MonitorEntry {
+    pub id: u32,
+    pub label: String,
+    pub primary: bool,
+}
+
+struct Display {
+    handle: HMONITOR,
+    number: u32,
+    rect: RECT,
+    primary: bool,
+}
+
+unsafe extern "system" fn collect_monitor(monitor: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> BOOL {
+    (*(data.0 as *mut Vec<HMONITOR>)).push(monitor);
+    BOOL(1)
+}
+
+fn displays() -> Vec<Display> {
+    let mut handles: Vec<HMONITOR> = Vec::new();
     unsafe {
-        let monitor = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        let _ = EnumDisplayMonitors(None, None, Some(collect_monitor), LPARAM(&mut handles as *mut Vec<HMONITOR> as isize));
+    }
+    let mut found = Vec::new();
+    for handle in handles {
+        let mut info = MONITORINFOEXW::default();
+        info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+        if !unsafe { GetMonitorInfoW(handle, &mut info as *mut MONITORINFOEXW as *mut MONITORINFO) }.as_bool() { continue; }
+        let device = String::from_utf16_lossy(&info.szDevice);
+        let number = device.trim_end_matches('\0').chars().rev().take_while(char::is_ascii_digit)
+            .collect::<String>().chars().rev().collect::<String>().parse().unwrap_or(0);
+        found.push(Display {
+            handle, number, rect: info.monitorInfo.rcMonitor,
+            primary: info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0,
+        });
+    }
+    found.sort_by_key(|display| display.number);
+    found
+}
+
+pub fn list_monitors() -> Vec<MonitorEntry> {
+    displays().into_iter().map(|display| MonitorEntry {
+        id: display.number,
+        label: format!("Monitor {} · {}×{}", display.number, display.rect.right - display.rect.left, display.rect.bottom - display.rect.top),
+        primary: display.primary,
+    }).collect()
+}
+
+/// The selected monitor, or the primary one when none is selected or it is unplugged.
+fn target(selected: u32) -> WinResult<Primary> {
+    unsafe {
+        let chosen = if selected == 0 { None } else { displays().into_iter().find(|display| display.number == selected) };
+        let monitor = chosen.map(|display| display.handle)
+            .unwrap_or_else(|| MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY));
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         GetMonitorInfoW(monitor, &mut info).ok()?;
         let (mut dpi_x, mut dpi_y) = (96, 96);
@@ -407,11 +467,20 @@ fn battery() -> WinResult<Option<Battery>> {
 pub fn start(app: AppHandle, shared: Arc<SharedState>, desktop: Arc<Desktop>,
     requests: mpsc::Receiver<Request>) -> std::io::Result<()> {
     std::thread::Builder::new().name("wild-island-desktop".into()).spawn(move || {
+        if let Err(error) = unsafe { RoInitialize(RO_INIT_MULTITHREADED) } {
+            shared.report(&app, format!("No se pudo inicializar el desenfoque del escritorio: {error}"));
+            return;
+        }
+        struct Apartment;
+        impl Drop for Apartment {
+            fn drop(&mut self) { unsafe { RoUninitialize(); } }
+        }
+        let _apartment = Apartment;
         let initial = if desktop.appearance().auto_hide { SurfaceMode::Hidden } else { SurfaceMode::Compact };
         let mut layout = Layout {
             mode: initial, fullscreen: false, strip: false, primary: None,
             bounds: BlurBounds::settled(initial, desktop.appearance()),
-            blur_on: desktop.appearance().blur,
+            blur_on: false,
         };
         let mut shown = false;
         let mut first = true;

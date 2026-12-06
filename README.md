@@ -53,8 +53,9 @@ npm.cmd run tauri build -- --no-bundle
 - Sin fuentes remotas, administrador, hooks globales, ejecución de comandos desde la interfaz ni modificación del shell.
 - CSP restringida a recursos locales, IPC y portadas raster como datos; carátulas limitadas a 2 MiB.
 - Canvas nativo fijo de 600×320 lógicos. El hover anima solo la superficie y las capas CSS durante 460 ms; una región Win32 ajusta el recorte/interacción al estado compacto o expandido, sin saltos del viewport ni sondeo por frame.
+- Desenfoque del escritorio mediante `Windows.UI.Composition.CreateHostBackdropBrush`, por debajo de WebView2 y recortado a la silueta de la isla. No usa capturas de pantalla ni `backdrop-filter` de CSS. Requiere los efectos de transparencia de Windows habilitados; la vista previa web no reproduce este efecto nativo.
 
-La superficie y sus hombros son negro puro `#000000`, sin iluminación gris interna; el resto es transparente. La apertura y el cierre se pueden invertir sin reiniciar la geometría. Las animaciones se desactivan con la preferencia del sistema de movimiento reducido. La memoria real incluye los procesos WebView2; el tamaño del JavaScript no es una medida de consumo.
+Con el color predeterminado y el desenfoque desactivado, la superficie y sus hombros son negro puro `#000000`, sin iluminación gris interna; el resto es transparente. Al activar el desenfoque, el color se vuelve translúcido sobre el escritorio desenfocado. La apertura y el cierre se pueden invertir sin reiniciar la geometría. Las animaciones se desactivan con la preferencia del sistema de movimiento reducido. La memoria real incluye los procesos WebView2; el tamaño del JavaScript no es una medida de consumo.
 
 ## Continuidad
 
